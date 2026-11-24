@@ -255,6 +255,13 @@ ul.toplist .sub{display:block; font-size:11.5px; color:#8a8f9e; font-weight:400}
 .seg button{font:600 11px 'Archivo'; border:0; background:var(--white); color:var(--ink-soft); padding:4px 11px; cursor:pointer}
 .seg button.on{background:var(--ink); color:#fff}
 /* the life of this lot: a dated list of recorded events */
+.row .v.ol{flex:1; max-width:62%; font-weight:400}
+.row .k .meta{display:block; font-size:12px; color:#8a8f9e}
+ol.origins{list-style:none; margin:0; padding:0; text-align:left}
+ol.origins li{display:grid; grid-template-columns:1fr auto 52px; gap:6px; font-size:12.5px; line-height:1.5}
+ol.origins b{font-weight:600; font-variant-numeric:tabular-nums; text-align:right}
+ol.origins em{font-style:normal; font-size:11px; color:#8a8f9e; font-variant-numeric:tabular-nums}
+ol.origins li.rough span, ol.origins li.rough b{color:#8a8f9e; font-weight:400}
 ol.life{list-style:none; margin:6px 0 4px; padding:0 0 0 14px; border-left:2px solid var(--line)}
 ol.life li{position:relative; padding:4px 0 6px 8px; font-size:13px; line-height:1.4}
 ol.life li::before{content:""; position:absolute; left:-21px; top:9px; width:10px; height:10px; border-radius:50%; background:var(--white); border:2px solid var(--gold-deep)}
@@ -434,7 +441,7 @@ const LAYERS = {}, DATA = {};
 const CORE_LAYERS = ['nta','cd','council','precinct','schooldist','eszones','mszones','dsny','congress','assembly','senate','hurricane','historic'];
 const LATE_LAYERS = ['elections','tracts','hoods_alt','hoods_whong','puma'];
 const CORE_DATA = ['cityextent','officials','nta_demographics','compare_geos','subway','schools','airquality','hvi','hospitals','colleges','libraries','supermarkets','askingrents','parks'];
-const LATE_DATA = ['restaurants','commonplace','busstops','play','artsvenues','publicart','worship','rankings','tract_context','landmarks','neighborhoods_project','transit45','languages','fictional'];
+const LATE_DATA = ['restaurants','commonplace','busstops','play','artsvenues','publicart','worship','rankings','tract_context','landmarks','neighborhoods_project','transit45','languages','fictional','origins'];
 let loaded = 0, totalFiles = CORE_LAYERS.length + LATE_LAYERS.length + CORE_DATA.length + LATE_DATA.length;
 function tick(){
   loaded++;
@@ -937,7 +944,7 @@ function zoneRow(label, p, layerKey, homeDist){
     // (part of District 13's Park Slope zone goes to District 15's choice process); say so, or the
     // "District 13" row above and "District 15" here read like a contradiction.
     if (d) return row(label, `No zoned school<span class="meta">${homeDist && +d[1] !== +homeDist
-        ? `For this grade the city's zone file sends this address to District ${d[1]}'s choice process, though it sits in District ${+homeDist}`
+        ? `The city's zone file zones this address to District ${d[1]}, which has no zoned school for this grade, though the address sits in District ${+homeDist}`
         : `The city's zone file puts this address in District ${d[1]} with no zoned school`} · 718-935-2009 for more information</span>`, layerKey);
     if (/priority area/i.test(p.label)) return row(label, `No zoned school<span class="meta">${esc(p.label)} of a choice district, per the city's zone file</span>`, layerKey);
   }
@@ -1203,6 +1210,7 @@ async function inspect(lat, lng, geoFeature=null, fromHistory=false){
   html += `<div class="subhead">The block, day to day</div>`;
   if (dsny) html += row('Sanitation district', `${esc(dsny.properties.district)}<span class="meta">Department of Sanitation ${ds('i6mn-amj2','collection district')}</span>`, 'dsny');
   html += `<div id="c311" style="margin-top:10px"${areaAttr('c:250', '311 complaints: within 250 meters')}><span class="spin"></span> 311 complaints…</div>
+    <div id="clock311"${areaAttr('c:250', 'When complaints arrive: within 250 meters')}></div>
     <div id="food" style="margin-top:12px"${areaAttr('c:200', 'Restaurant grades: within 200 meters')}><span class="spin"></span> Restaurant grades…</div>
     <div id="rats" style="margin-top:12px"${areaAttr('c:200', 'Rat inspections: within 200 meters')}></div>`;
   html += morelinks([
@@ -1242,7 +1250,7 @@ async function inspect(lat, lng, geoFeature=null, fromHistory=false){
   document.querySelectorAll('#panelbody a[data-biv]').forEach(a =>
     a.addEventListener('click', e => { e.preventDefault(); showBivMap(+a.dataset.biv); }));
 
-  const ctx = {lat,lng,bbl,revDist,revFailed,geoOsm,nta,zip,precinct: pp ? +pp.properties.precinct : null,token:Symbol()};
+  const ctx = {lat,lng,bbl,bin: props.addendum?.pad?.bin || null,revDist,revFailed,geoOsm,nta,zip,precinct: pp ? +pp.properties.precinct : null,token:Symbol()};
   // snapshot for the compare mode
   const D0 = nta ? DATA.nta_demographics[nta.properties.nta2020] : null;
   ctx.report = {
@@ -1933,7 +1941,7 @@ async function fetchLot(ctx){
     if (d.assesstot) h += row('Assessed value', money(d.assesstot));
     if (d.ownername) h += row('Owner of record', esc(d.ownername));
     if (d.landmark) h += row('Landmark', esc(d.landmark));
-    h += `<div id="hpd"></div><div id="sales" style="margin-top:6px"></div><div id="housing" style="margin-top:6px"${areaAttr('box:0.0045:0.0059', 'Evictions and affordable housing: a box about 500 meters each way')}></div>`;
+    h += `<div id="hpd"></div><div id="life" style="margin-top:6px"></div><div id="sales" style="margin-top:6px"></div><div id="housing" style="margin-top:6px"${areaAttr('box:0.0045:0.0059', 'Evictions and affordable housing: a box about 500 meters each way')}></div>`;
     const b = String(parseInt(bbl,10)), boroId = b[0], block = parseInt(b.slice(1,6),10), lot = parseInt(b.slice(6),10);
     h += morelinks([
       [`https://zola.planning.nyc.gov/l/lot/${boroId}/${block}/${lot}`, 'Full zoning on ZoLa'],
@@ -1942,6 +1950,7 @@ async function fetchLot(ctx){
     h += `<div class="note">From the Department of City Planning's ${ds('64uk-42ks','Primary Land Use Tax Lot Output (PLUTO)')} file${d.version?`, release ${esc(d.version)}`:''}, queried live · ${qry('64uk-42ks', qLot, "this lot’s record")}.</div>`;
     el.innerHTML = h;
     fetchHpd(ctx, boroId, block, lot, +rows[0].unitsres);
+    fetchLife(ctx, boroId, block, lot, +d.yearbuilt, qLot);
     fetchSales(ctx, boroId, block);
     fetchHousing(ctx);
   }catch(e){ if (!stale(ctx)) el.innerHTML = `<span class="errnote">Could not reach the live property feed.</span>`; }
@@ -2073,6 +2082,7 @@ async function fetchLiving(ctx){
       $('c311cmp').innerHTML = h + '. ' + (per ? PER_RESIDENT_CAVEAT : '');
     });
   }).catch(()=>{ if(!stale(ctx)&&$('c311')) $('c311').innerHTML='<span class="errnote">311 feed unavailable right now.</span>'; });
+  fetchClock(ctx);
   // restaurants
   const qGrades = {'$select':'camis,dba,grade,max(inspection_date) as d',
     '$where':`within_circle(location, ${lat}, ${lng}, 200) AND grade IS NOT NULL AND inspection_date >= '${daysAgoISO(730)}'`,
@@ -2123,6 +2133,164 @@ async function fetchLiving(ctx){
       <span>Citi Bike: ${esc(s.name)}<span class="sub">${s.bikes} bikes (${s.ebikes} electric) · ${s.docks} docks open right now</span></span>
       <span class="n">${walkmin(s.d)} min</span></li>`).join('')+`</ul>`;
   });
+}
+
+/* ---------- when the block complains: 311 by weekday and hour ----------
+   A year of 311 requests within 250 meters, counted by the weekday and hour they
+   were created, beside the citywide share that arrives at night. Requests stamped
+   exactly midnight are left out: some intake channels record a date with no time,
+   and they would pile up falsely in the midnight column. */
+const DOW_SHORT = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'], DOW_PL = ['Sundays','Mondays','Tuesdays','Wednesdays','Thursdays','Fridays','Saturdays'];
+const NOT_MIDNIGHT = `NOT (date_extract_hh(created_date)=0 AND date_extract_mm(created_date)=0 AND date_extract_ss(created_date)=0)`;
+const NOISE_CASE = `case(starts_with(complaint_type, 'Noise'), 'noise', true, 'other')`;
+const hourWord = h => h === 0 ? 'midnight' : h === 12 ? 'noon' : h < 12 ? `${h} a.m.` : `${h-12} p.m.`;
+const atNight = h => h >= 22 || h < 7;
+let _cityClock = null;
+function cityClock(since){
+  if (!_cityClock) _cityClock = soda('erm2-nwe9', {'$select':`date_extract_hh(created_date) as h, ${NOISE_CASE} as k, count(*) as n`,
+      '$where':`created_date >= '${since}' AND ${NOT_MIDNIGHT}`, '$group':'h,k', '$limit':100})
+    .then(rows => {
+      const t = {all:[0,0], noise:[0,0]};   // [night, total]
+      rows.forEach(r => { const n = +r.n, nt = atNight(+r.h) ? n : 0; t.all[0] += nt; t.all[1] += n; if (r.k === 'noise'){ t.noise[0] += nt; t.noise[1] += n; } });
+      return t;
+    }).catch(() => { _cityClock = null; return null; });
+  return _cityClock;
+}
+async function fetchClock(ctx){
+  const {lat,lng} = ctx, since = daysAgoISO(365);
+  const q = {'$select':`date_extract_dow(created_date) as d, date_extract_hh(created_date) as h, ${NOISE_CASE} as k, count(*) as n`,
+    '$where':`within_circle(location, ${lat}, ${lng}, 250) AND created_date >= '${since}' AND ${NOT_MIDNIGHT}`,
+    '$group':'d,h,k', '$limit':1000};
+  const rows = await soda('erm2-nwe9', q).catch(() => null);
+  if (stale(ctx) || !$('clock311')) return;
+  if (!rows || !rows.length){ $('clock311').innerHTML = ''; return; }
+  const blank = () => Array.from({length:7}, () => Array(24).fill(0));
+  const G = {all: blank(), noise: blank()};
+  rows.forEach(r => { const d = +r.d, h = +r.h, n = +r.n; G.all[d][h] += n; if (r.k === 'noise') G.noise[d][h] += n; });
+  const el = $('clock311');
+  const draw = (mode, city) => {
+    const g = G[mode], cells = [];
+    let max = 0, total = 0, night = 0, peak = null;
+    for (let d = 0; d < 7; d++) for (let h = 0; h < 24; h++){
+      const n = g[d][h]; total += n; if (atNight(h)) night += n;
+      if (n > max){ max = n; peak = {d, h, n}; }
+    }
+    const what = mode === 'noise' ? 'noise complaints' : 'complaints';
+    for (const d of [1,2,3,4,5,6,0]){
+      cells.push(`<span>${DOW_SHORT[d]}</span>`);
+      for (let h = 0; h < 24; h++){
+        const n = g[d][h];
+        cells.push(`<i title="${DOW_PL[d].slice(0,-1)}, ${hourWord(h)}: ${fmt(n)} ${n === 1 ? what.slice(0,-1) : what}" style="${n ? `background:rgba(217,154,0,${(0.12 + 0.88*n/max).toFixed(2)})` : ''}"></i>`);
+      }
+    }
+    cells.push('<span></span>', ...[0,6,12,18].map(h => `<span class="hr" style="grid-column:span 6">${hourWord(h)}</span>`));
+    let say;
+    if (total < 40) say = `Only ${fmt(total)} ${what} here in the year, too few to read a pattern into.`;
+    else {
+      say = `The busiest hour of the week here is ${DOW_PL[peak.d]} from ${hourWord(peak.h)} to ${hourWord((peak.h+1)%24)} (${plural(peak.n, what.slice(0,-1), what)} over the year). Overnight, between 10 p.m. and 7 a.m., ${Math.round(night/total*100)}% of ${what} here arrive`;
+      const c = city?.[mode];
+      say += c && c[1] ? `; citywide over the same year, ${Math.round(c[0]/c[1]*100)}% do.` : '.';
+    }
+    el.innerHTML = `<div class="subhead">When the complaints arrive</div>
+      <div class="seg" role="group" aria-label="Which complaints"><button data-m="all" class="${mode==='all'?'on':''}">All 311</button><button data-m="noise" class="${mode==='noise'?'on':''}">Noise only</button></div>
+      <div class="clock" aria-label="311 complaints by weekday and hour">${cells.join('')}</div>
+      <div class="note" style="margin:4px 0 6px">${say} Each square is one hour of the week; darker means more ${what}, summed over the ${fmt(total)} created within 250 meters since ${sinceDay(365)}. From the ${ds('erm2-nwe9','311 service requests')} (${qry('erm2-nwe9', q)}). The time is when the request was logged, which for noise is usually while it is happening; requests stamped exactly midnight, a sign of a missing time, are left out.</div>`;
+    el.querySelectorAll('.seg button').forEach(b => b.onclick = () => draw(b.dataset.m, city));
+  };
+  draw('all', null);
+  cityClock(since).then(city => { if (!stale(ctx) && city && $('clock311')) draw(el.querySelector('.seg .on')?.dataset.m || 'all', city); });
+}
+
+/* ---------- this lot's recorded history ----------
+   Deeds and mortgages from the city register (ACRIS) and building jobs from the
+   Department of Buildings (BIS before 2016-ish, DOB NOW after), each linked to its
+   own record. ACRIS indexes Manhattan, the Bronx, Brooklyn and Queens from 1966;
+   Staten Island deeds are kept by the Richmond County Clerk and are not in it. */
+const DEED_TYPES = {'DEED':'Deed','DEEDO':'Deed','DEEDP':'Deed','DEED, RC':'Deed with a restrictive covenant','DEED, LE':'Life estate deed',
+  'TODD':'Transfer-on-death deed','CONDEED':'Confirmatory deed','IDED':'In rem deed (the city takes title for unpaid taxes)','REIT':'Deed to a real estate investment trust'};
+const LOT_EVENTS = {'CDEC':'Condominium declaration','SCDEC':'Condominium declaration','AIRRIGHT':'Air rights transfer','DEVR':'Development rights transfer','EASE':'Easement'};
+const MORTGAGE_TYPES = new Set(['MTGE','M&CON','CMTG','SMTG','MMTG']);
+const BIS_JOBS = {NB:'New building filed', A1:'Major alteration filed (changes use, exits or occupancy)', DM:'Demolition filed'};
+const NOW_JOBS = {'New Building':'New building filed', 'Full Demolition':'Demolition filed', 'Alteration CO':'Major alteration filed (new certificate of occupancy)',
+  'ALT-CO - New Building with Existing Elements to Remain':'Major alteration filed (new building keeping existing elements)'};
+const acrisDoc = id => `https://a836-acris.nyc.gov/DS/DocumentSearch/DocumentImageView?doc_id=${encodeURIComponent(id)}`;
+const bisJob = (job, doc) => `https://a810-bisweb.nyc.gov/bisweb/JobsQueryByNumberServlet?passjobnumber=${encodeURIComponent(job)}&passdocnumber=${encodeURIComponent(doc||'01')}`;
+function mdy(s){ const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s||''); return m ? `${m[3]}-${m[1].padStart(2,'0')}-${m[2].padStart(2,'0')}` : null; }
+async function fetchLife(ctx, boroId, block, lot, yearbuilt, qLot){
+  if (!$('life')) return;
+  const inAcris = boroId !== '5';
+  const binOk = ctx.bin && !/^\d000000$/.test(String(ctx.bin));   // x000000 BINs are placeholders for lots without a building
+  const qLegals = {'$select':'document_id','$where':`borough='${boroId}' AND block='${block}' AND lot='${lot}'`,'$limit':2000};
+  const qBis = {'$select':'job__,doc__,job_type,pre__filing_date,job_status_descrp','$where':`bin__='${ctx.bin}' AND doc__='01'`,'$limit':1000};
+  const qNow = {'$select':'job_filing_number,job_type,filing_date,filing_status','$where':`bin='${ctx.bin}' AND job_filing_number like '%-I1'`,'$limit':1000};
+  const [legals, bis, now] = await Promise.all([
+    inAcris ? soda('8h5j-fqxa', qLegals).catch(() => null) : null,
+    binOk ? soda('ic3t-wcy2', qBis).catch(() => null) : null,
+    binOk ? soda('w9ak-ipjd', qNow).catch(() => null) : null,
+  ]);
+  if (stale(ctx) || !$('life')) return;
+  const ids = [...new Set((legals || []).map(r => String(r.document_id).replace(/[^A-Za-z0-9_]/g, '')))];
+  const chunks = [];
+  for (let i = 0; i < ids.length; i += 150) chunks.push(ids.slice(i, i + 150));
+  const docs = (await Promise.all(chunks.map(c => soda('bnx9-e6tj', {'$select':'document_id,doc_type,document_date,recorded_datetime,document_amt',
+    '$where':`document_id in(${c.map(x => `'${x}'`).join(',')})`, '$limit':200}).catch(() => [])))).flat();
+  if (stale(ctx) || !$('life')) return;
+  const ev = [];   // {date:'YYYY-MM-DD', html, key}
+  if (yearbuilt) ev.push({date: `${yearbuilt}-00-00`, key: true, html: `<span class="yr">${yearbuilt}</span>Built, by ${qry('64uk-42ks', qLot, 'PLUTO')}'s estimate<span class="sub">the year is approximate for older buildings</span>`});
+  const yr = d => d.slice(0,4);
+  const mort = [], deedGroups = {};
+  for (const x of docs){
+    const date = (x.recorded_datetime || x.document_date || '').slice(0,10);
+    if (!date) continue;
+    if (DEED_TYPES[x.doc_type]){
+      const amt = +x.document_amt, g = date + '|' + x.doc_type + '|' + amt;
+      (deedGroups[g] ||= {date, type: x.doc_type, amt, ids: []}).ids.push(x.document_id);
+    } else if (LOT_EVENTS[x.doc_type]){
+      ev.push({date, html: `<span class="yr">${yr(date)}</span>${ext(acrisDoc(x.document_id), LOT_EVENTS[x.doc_type] + ' recorded')}<span class="sub">${apDay(new Date(date + 'T12:00:00'))}</span>`});
+    } else if (MORTGAGE_TYPES.has(x.doc_type)) mort.push({date, id: x.document_id, amt: +x.document_amt});
+  }
+  // several deeds recorded the same day for the same price (a building split among heirs, say) become one line
+  for (const g of Object.values(deedGroups)){
+    const day = apDay(new Date(g.date + 'T12:00:00')), price = g.amt > 0 ? money(g.amt) : 'no price recorded';
+    if (g.ids.length === 1) ev.push({date: g.date, key: true, html: `<span class="yr">${yr(g.date)}</span>${ext(acrisDoc(g.ids[0]), DEED_TYPES[g.type] + ' recorded')}<span class="sub">${price} · ${day}</span>`});
+    else ev.push({date: g.date, key: true, html: `<span class="yr">${yr(g.date)}</span>${(['','','Two','Three','Four','Five','Six','Seven','Eight','Nine'][g.ids.length] || fmt(g.ids.length))} ${DEED_TYPES[g.type].toLowerCase()}s recorded the same day<span class="sub">${price}${g.amt > 0 ? ' each' : ''} · ${day} · documents ${g.ids.map((id, i) => ext(acrisDoc(id), i + 1)).join(', ')}</span>`});
+  }
+  const seenJob = new Set();
+  let minorBis = 0, minorNow = 0;
+  for (const j of bis || []){
+    if (seenJob.has(j.job__)) continue; seenJob.add(j.job__);
+    const date = mdy(j.pre__filing_date);
+    if (!date) continue;
+    if (BIS_JOBS[j.job_type]) ev.push({date, key: j.job_type !== 'A1', html: `<span class="yr">${yr(date)}</span>${ext(bisJob(j.job__, j.doc__), BIS_JOBS[j.job_type])}<span class="sub">job ${esc(j.job__)} · ${esc(unshout(j.job_status_descrp || ''))}</span>`});
+    else minorBis++;
+  }
+  for (const j of now || []){
+    const date = (j.filing_date || '').slice(0,10);
+    if (!date) continue;
+    if (NOW_JOBS[j.job_type]) ev.push({date, key: j.job_type !== 'Alteration CO', html: `<span class="yr">${yr(date)}</span>${NOW_JOBS[j.job_type]}<span class="sub">DOB NOW job ${esc(j.job_filing_number)} · ${esc(unshout(j.filing_status || ''))}</span>`});
+    else minorNow++;
+  }
+  ev.sort((a,b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+  const MAXEV = 14, hidden = Math.max(0, ev.length - MAXEV), shown = ev.slice(-MAXEV);
+  let h = `<div class="subhead">This lot's recorded history</div>`;
+  if (!shown.length && !mort.length && !(minorBis + minorNow)){
+    $('life').innerHTML = inAcris || binOk ? '' : `<div class="note" style="margin:0 0 6px">No recorded history could be read for this lot.</div>`;
+    return;
+  }
+  h += `<ol class="life">${hidden ? `<li><span class="sub">${plural(hidden, 'earlier event', 'earlier events')} not shown</span></li>` : ''}${shown.map(e => `<li${e.key ? ' class="k"' : ''}>${e.html}</li>`).join('')}</ol>`;
+  const extra = [];
+  if (mort.length){
+    mort.sort((a,b) => a.date < b.date ? -1 : 1);
+    const last = mort[mort.length-1];
+    extra.push(`${plural(mort.length, 'mortgage', 'mortgages')} recorded${mort.length > 1 ? `, ${yr(mort[0].date)} to ${yr(last.date)}` : ` in ${yr(last.date)}`} (${ext(acrisDoc(last.id), 'the latest')})`);
+  }
+  if (minorBis + minorNow) extra.push(`${plural(minorBis + minorNow, 'smaller building job', 'smaller building jobs')} filed (alterations, plumbing, scaffolds and the like)`);
+  if (extra.length) h += `<div class="note" style="margin:0 0 4px">Also on file: ${andList(extra)}.</div>`;
+  const srcs = [];
+  if (inAcris) srcs.push(`Deeds and mortgages come from the city register's ACRIS ${ds('8h5j-fqxa','lot index')} and ${ds('bnx9-e6tj','document index')} (${qry('8h5j-fqxa', qLegals)}), each linked to its scanned document.`);
+  if (binOk) srcs.push(`Building jobs for building ${esc(ctx.bin)} come from the Department of Buildings' ${ds('ic3t-wcy2','older BIS filings')} (${qry('ic3t-wcy2', qBis)}) and ${ds('w9ak-ipjd','DOB NOW')} (${qry('w9ak-ipjd', qNow)}).`);
+  h += `<div class="note" style="margin:0 0 6px">${srcs.length ? srcs.join(' ') + ' ' : ''}${inAcris ? 'The register’s online index starts in 1966, and older deeds often carry no price. A co-op apartment changes hands as shares, and a condo unit on its own tax lot, so neither appears on the building’s lot.' : 'Staten Island deeds are kept by the Richmond County Clerk, not the city register, so none appear here.'} A filed job is a plan, not proof the work happened.</div>`;
+  $('life').innerHTML = h;
 }
 
 /* citywide rodent hit rate, fetched once per session */
@@ -2720,8 +2888,29 @@ function demographicsBlock(nta, boro, lat, lng){
   }, '');
   h += `<div class="note">${ext('https://www.census.gov/programs-surveys/acs','American Community Survey')} 2020-2024 five year estimates, aggregated from census tracts to neighborhood tabulation area ${esc(code)} with City Planning's tract equivalency (medians re-interpolated from pooled bracket distributions, not averaged); citywide and borough values are the bureau's ${ext('https://data.census.gov/profile/New_York_city,_New_York?g=160XX00US3651000','published figures')}. Rent-stabilized counts are administrative, via ${ext('https://github.com/JustFixNYC','JustFix')} from tax filings, mid-2025. <a href="methodology.html#demographics">How the figures are built</a>. Survey numbers carry real margins of error; treat differences of a few points as noise.</div>`;
   h += later(['rankings'], () => ranksBlock(nta));
+  h += later(['tracts','origins'], () => originsBlock(nta), '');
   h += later(['puma','languages'], languagesBlock, '');
   h += `</section>`;
+  return h;
+}
+
+/* ---------- where immigrants here were born ----------
+   Census table B05006 (country of birth for the foreign-born), baked by
+   scripts/bake_origins.py for every tract and summed to neighborhoods. Each
+   [foreign-born total, margin, [[country index, estimate, margin], ...top 6]]. */
+function originsBlock(nta){
+  const O = DATA.origins;
+  if (!O) return '';
+  const tr = layerFeat('tracts'), geoid = tr?.properties.geoid;
+  const N = O.n[nta.properties.nta2020], T = geoid && O.t[geoid];
+  if (!N && !T) return '';
+  const list = r => `<ol class="origins">${r[2].map(([i, e, m]) => `<li${m >= e ? ' class="rough"' : ''}><span>${esc(O.names[i])}</span><b>${fmt(e)}</b><em>±${fmt(m)}</em></li>`).join('')}</ol>`;
+  const b05006 = g => `https://data.census.gov/table/ACSDT5Y2024.B05006?g=${g}`;
+  let h = `<div class="subhead">Where immigrants here were born</div>`;
+  if (N && N[2].length) h += `<div class="row"${areaAttr('layer:nta', `Country of birth: the whole of ${nta.properties.ntaname}`)}><span class="k">This neighborhood<span class="meta">of ${fmt(N[0])} foreign-born residents (±${fmt(N[1])})</span></span><span class="v ol">${list(N)}</span></div>`;
+  if (T && T[2].length) h += `<div class="row hl" data-layer="tracts"${areaAttr('layer:tracts', 'Country of birth: this census tract')}><span class="k">This census tract<span class="meta">of ${fmt(T[0])} foreign-born residents (±${fmt(T[1])}) · ${ext(b05006('1400000US' + geoid), 'the census table')}</span></span><span class="v ol">${list(T)}</span></div>`;
+  const tracts = Object.keys(O.t).length;
+  h += `<div class="note">The six most common countries of birth among residents born abroad, from ${ext(b05006('1400000US' + (geoid || '36061000100')), 'American Community Survey table B05006')}, 2020-2024 five year estimates, baked for all ${fmt(tracts)} city tracts with foreign-born residents and summed to the neighborhood with City Planning's ${ds('hm78-6dwm', 'tract equivalency')}. Each count carries its 90% margin of error; counts in gray have a margin as large as the count itself, so their rank is a guess. People born in Puerto Rico, or abroad to American parents, are native born in the census and not counted here. The census groups some countries (the United Kingdom, Korea, Czech Republic and Slovakia) and leaves a few under regional "other" lines, which are left out. <a href="methodology.html#origins">Method</a>.</div>`;
   return h;
 }
 
@@ -2753,7 +2942,7 @@ function languagesBlock(){
   }).join('');
   if (rest > 0) h += `<div class="note" style="margin-top:2px">Plus ${rest} more language${rest > 1 ? 's' : ''} with smaller estimates.</div>`;
   h += `<div class="morelinks"><a href="${L.explorer}" target="_blank" rel="noopener">The city's NYC Language Explorer</a></div>
-    <div class="note">Department of City Planning, NYC Language Explorer (July 2026), from American Community Survey 2020-2024 public-use microdata. Those records are published no finer than census areas of about 100,000 people, so these figures cover more ground than the neighborhood numbers above; the limited-English share differs from the neighborhood figure for that reason, not because the definition changes. Counts are residents age 5 and older, with 90 percent margins of error. Faded rows are unreliable (a coefficient of variation of 20 percent or more), and languages whose margin of error is as large as the estimate are left out, as the city's tool does. "Most of any district" appears only where the lead over the next district is larger than sampling error. Chinese includes Mandarin and Cantonese; Tagalog includes Filipino; French includes Cajun; Persian includes Farsi and Dari; Akan includes Twi.</div></div>`;
+    <div class="note">Department of City Planning, ${ext(L.explorer, 'NYC Language Explorer')} (July 2026), from American Community Survey 2020-2024 public-use microdata. Those records are published no finer than census areas of about 100,000 people, so these figures cover more ground than the neighborhood numbers above; the limited-English share differs from the neighborhood figure for that reason, not because the definition changes. Counts are residents age 5 and older, with 90 percent margins of error. Faded rows are unreliable (a coefficient of variation of 20 percent or more), and languages whose margin of error is as large as the estimate are left out, as the city's tool does. "Most of any district" appears only where the lead over the next district is larger than sampling error. Chinese includes Mandarin and Cantonese; Tagalog includes Filipino; French includes Cajun; Persian includes Farsi and Dari; Akan includes Twi.</div></div>`;
   return h;
 }
 
