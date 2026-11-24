@@ -98,6 +98,7 @@ section.blk, .snapshot{scroll-margin-top:38px}
   background:rgba(255,255,255,.07); border-radius:0 6px 6px 0; font-size:13px; color:#e8ecf6; line-height:1.4}
 .phead .cphere b{color:#fff; font-weight:700}
 .phead .cphere span{display:block; color:#9aa3c0; font-size:11px; margin-top:2px}
+.phead .sub a, .phead .cphere a{color:inherit; text-decoration:underline; text-decoration-color:rgba(242,180,24,.55); text-underline-offset:2px}
 .phead .actions{margin-top:12px; display:flex; gap:8px; flex-wrap:wrap}
 .phead .actions button,.phead .actions a{font:600 11px 'Archivo'; padding:5px 12px; border-radius:999px; cursor:pointer;
   border:1.5px solid rgba(255,255,255,.35); background:transparent; color:#dfe4f2; text-decoration:none}
@@ -244,6 +245,23 @@ ul.toplist .sub{display:block; font-size:11.5px; color:#8a8f9e; font-weight:400}
 .cbar .cbf{display:block; height:100%; background:var(--gold); border-radius:999px}
 .cbar .cbn{text-align:right; font-weight:700; font-variant-numeric:tabular-nums}
 
+/* when the block's 311 complaints arrive: weekday x hour grid */
+.clock{display:grid; grid-template-columns:30px repeat(24,1fr); gap:1.5px; margin:8px 0 4px; font-size:9.5px; color:#8a8f9e}
+.clock i{display:block; aspect-ratio:1; border-radius:2px; background:var(--paper-deep)}
+.clock span{line-height:1; align-self:center}
+.clock .hr{text-align:left; white-space:nowrap}
+.clockkey{display:flex; justify-content:space-between; font-size:10px; color:#8a8f9e; margin-left:31px}
+.seg{display:inline-flex; border:1.5px solid var(--line); border-radius:999px; overflow:hidden; margin:2px 0 4px}
+.seg button{font:600 11px 'Archivo'; border:0; background:var(--white); color:var(--ink-soft); padding:4px 11px; cursor:pointer}
+.seg button.on{background:var(--ink); color:#fff}
+/* the life of this lot: a dated list of recorded events */
+ol.life{list-style:none; margin:6px 0 4px; padding:0 0 0 14px; border-left:2px solid var(--line)}
+ol.life li{position:relative; padding:4px 0 6px 8px; font-size:13px; line-height:1.4}
+ol.life li::before{content:""; position:absolute; left:-21px; top:9px; width:10px; height:10px; border-radius:50%; background:var(--white); border:2px solid var(--gold-deep)}
+ol.life li.k::before{background:var(--gold)}
+ol.life .yr{font-weight:700; font-variant-numeric:tabular-nums; margin-right:6px}
+ol.life .sub{display:block; font-size:11.5px; color:#8a8f9e}
+ol.life a{color:inherit; text-decoration:underline; text-decoration-color:var(--gold-deep); text-underline-offset:2px}
 .pfoot{padding:16px 26px 22px; background:var(--paper-deep); border-top:1.5px solid var(--line); font-size:11.5px; color:var(--ink-soft); line-height:1.55}
 .pfoot a{color:var(--ink); font-weight:600}
 
@@ -851,9 +869,13 @@ function row(k,v,layerKey=null){
    after 25 seconds, so a block says the feed is unavailable instead of spinning. */
 const SODA_RETRY = new Set([403, 429, 500, 502, 503, 504]);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-async function soda(dataset, params, tries=3){
+function sodaUrl(dataset, params){
   const u = new URL(`https://data.cityofnewyork.us/resource/${dataset}.json`);
   Object.entries(params).forEach(([k,v]) => u.searchParams.set(k,v));
+  return u;
+}
+async function soda(dataset, params, tries=3){
+  const u = sodaUrl(dataset, params);
   for (let i = 1; ; i++){
     const ac = new AbortController(), timer = setTimeout(() => ac.abort(), 25000);
     let status = 0;
@@ -868,6 +890,17 @@ async function soda(dataset, params, tries=3){
     await sleep(600 * 2 ** (i - 1) + Math.random() * 400);
   }
 }
+/* Sources. Every figure's block names where it came from and links there: the dataset page for
+   files, and for live counts also the exact query that produced the number, so anyone can rerun it. */
+const ODP = id => `https://data.cityofnewyork.us/d/${id}`;          // NYC Open Data
+const NYSD = id => `https://data.ny.gov/d/${id}`;                  // New York State open data
+const ext = (url, text) => `<a href="${esc(url)}" target="_blank" rel="noopener">${text}</a>`;
+const ds = (id, text) => ext(ODP(id), text);
+const qry = (dataset, params, text='the query') => ext(sodaUrl(dataset, params).toString(), text);
+/* "Aug. 26, 2026": the first day a live window covers, so every count carries its dates */
+const sinceDay = days => apDay(new Date(daysAgoISO(days).slice(0,10) + 'T12:00:00'));
+/* "a, b and c" (no serial comma) */
+const andList = a => a.length < 2 ? (a[0] || '') : a.slice(0,-1).join(', ') + ' and ' + a[a.length-1];
 function precinctUrl(n){
   if (n===22) return 'https://www.nyc.gov/site/nypd/bureaus/patrol/precincts/central-park-precinct.page';
   if (n===14) return 'https://www.nyc.gov/site/nypd/bureaus/patrol/precincts/midtown-south-precinct.page';
@@ -896,11 +929,16 @@ function schoolLinks(p){
    ("D15") or a choice-district area name; say what the file means rather than
    printing the code. The file's remark for every "D" zone reads "Zoned to District N.
    No zoned school. Contact 718-935-2009 for more information." */
-function zoneRow(label, p, layerKey){
+function zoneRow(label, p, layerKey, homeDist){
   if (!p || (!p.dbn && !p.label)) return row(label, `<span class="meta" style="display:inline">No zoned school — choice or unzoned area</span>`);
   if (!p.dbn){
     const d = /^D(\d+)$/.exec(p.label);
-    if (d) return row(label, `No zoned school<span class="meta">The city's zone file puts this address in District ${d[1]} with no zoned school · 718-935-2009 for more information</span>`, layerKey);
+    // Some addresses are zoned for middle school into a different district from the one they sit in
+    // (part of District 13's Park Slope zone goes to District 15's choice process); say so, or the
+    // "District 13" row above and "District 15" here read like a contradiction.
+    if (d) return row(label, `No zoned school<span class="meta">${homeDist && +d[1] !== +homeDist
+        ? `For this grade the city's zone file sends this address to District ${d[1]}'s choice process, though it sits in District ${+homeDist}`
+        : `The city's zone file puts this address in District ${d[1]} with no zoned school`} · 718-935-2009 for more information</span>`, layerKey);
     if (/priority area/i.test(p.label)) return row(label, `No zoned school<span class="meta">${esc(p.label)} of a choice district, per the city's zone file</span>`, layerKey);
   }
   return row(label, schoolLinks(p), layerKey);
@@ -955,8 +993,17 @@ function cdRow(cdCode){
   const n = +String(cdCode).slice(1), boroName = BORO_NAMES[String(cdCode)[0]] || '';
   const info = cdNames()[String(+cdCode)];
   if (info?.jia || n > 18) return row('Community district', `None<span class="meta">${esc(info?.name || 'This area')} is a joint interest area — a large park, airport or other public site that belongs to no community district or board</span>`, 'cd');
-  return row('Community district', `${esc(boroName)} CD ${n}<span class="meta">Community Board ${n}${info?' · '+esc(info.name):''}</span>`, 'cd');
+  const slug = {Manhattan:'manhattan', Bronx:'bronx', Brooklyn:'brooklyn', Queens:'queens', 'Staten Island':'staten-island'}[boroName];
+  return row('Community district', `${esc(boroName)} CD ${n}<span class="meta">${slug ? ext(`https://communityprofiles.planning.nyc.gov/${slug}/${n}`, `Community Board ${n}`) : `Community Board ${n}`}${info?' · '+esc(info.name):''}</span>`, 'cd');
 }
+/* borough presidents' and district attorneys' own sites (checked Nov. 24, 2026) */
+const OFFICE_SITES = {
+  Manhattan:{bp:'https://www.manhattanbp.nyc.gov/', da:'https://www.manhattanda.org/'},
+  Brooklyn:{bp:'https://www.brooklynbp.nyc.gov/', da:'https://www.brooklynda.org/'},
+  Queens:{bp:'https://queensbp.org/', da:'https://queensda.org/'},
+  Bronx:{bp:'https://bronxboropres.nyc.gov/', da:'https://www.bronxda.nyc.gov/'},
+  'Staten Island':{bp:'https://www.statenislandusa.com/', da:'https://www.statenislandda.org/'},
+};
 const BORO_NAMES = {1:'Manhattan', 2:'Bronx', 3:'Brooklyn', 4:'Queens', 5:'Staten Island'};
 async function inspect(lat, lng, geoFeature=null, fromHistory=false){
   await coreReady;
@@ -1019,7 +1066,7 @@ async function inspect(lat, lng, geoFeature=null, fromHistory=false){
       const a = norm(props.name), b = norm(here.name);
       if (a === b || a.includes(b) || b.includes(a)) return '';
     }
-    return `<div class="cphere">The city knows this spot as <b>${esc(here.name)}</b><span>${esc(here.type.toLowerCase())} · named by ${esc(cpAgency(here.src))}</span></div>`;
+    return `<div class="cphere">The city knows this spot as <b>${esc(here.name)}</b><span>${esc(here.type.toLowerCase())} · named by ${esc(cpAgency(here.src))} in ${ds('t95h-5fsr','CommonPlace')}</span></div>`;
   };
   let html = `<div class="phead">
     <div class="kicker">Point report</div>
@@ -1053,22 +1100,27 @@ async function inspect(lat, lng, geoFeature=null, fromHistory=false){
   const hood = nta ? nta.properties.ntaname.split('-')[0].split('(')[0].trim() : (boro || 'New York City');
   html += `<section class="blk" id="sec-place"><h3><span class="num">1</span> The place</h3>`;
   if (nta){
-    html += row('Neighborhood', `${esc(nta.properties.ntaname)}<span class="meta">Neighborhood tabulation area ${esc(nta.properties.nta2020)}</span>`, 'nta');
+    html += row('Neighborhood', `${esc(nta.properties.ntaname)}<span class="meta">${ds('9nt8-h7nd','Neighborhood tabulation area')} ${esc(nta.properties.nta2020)}</span>`, 'nta');
     html += later(['hoods_alt','hoods_whong'], () => {
       const alts = altNeighborhoods(lat, lng, nta, props);
-      return alts.length ? `<div class="note" style="margin:-2px 0 8px">Other maps put this spot in <b>${alts.map(esc).join('</b> or <b>')}</b> — neighborhood borders are unofficial, and every map draws them differently.</div>` : '';
+      return alts.length ? `<div class="note" style="margin:-2px 0 8px">Other maps put this spot in ${alts.map(a => `<b>${ext(a.url, esc(a.name))}</b>`).join(' or ')} — neighborhood borders are unofficial, and every map draws them differently.</div>` : '';
     }, '');
     html += row('Borough', esc(boro));
     if (cd) html += cdRow(cdCode);
   } else {
     html += `<div class="errnote">This point is not inside any neighborhood boundary — it is probably in the water. Showing whatever still applies.</div>`;
   }
-  if (hist) html += row('Historic district', `<span class="badge hist">${esc(hist.properties.area_name)}</span><span class="meta">Landmarks Preservation Commission ${esc(hist.properties.lp_number||'')}</span>`, 'historic');
+  if (hist){
+    // the commission's designation reports live at s-media.nyc.gov/agencies/lpc/lp/<4-digit number>.pdf
+    const lpn = /(\d+)/.exec(hist.properties.lp_number||'');
+    const lpTxt = `Landmarks Preservation Commission ${esc(hist.properties.lp_number||'')}`;
+    html += row('Historic district', `<span class="badge hist">${esc(hist.properties.area_name)}</span><span class="meta">${lpn ? ext(`https://s-media.nyc.gov/agencies/lpc/lp/${String(+lpn[1]).padStart(4,'0')}.pdf`, lpTxt + ' designation report') : lpTxt}</span>`, 'historic');
+  }
   html += row('Hurricane evacuation', inZone
-      ? `<span class="badge zone${esc(hz)}">Zone ${esc(hz)}</span><span class="meta">Zone 1 evacuates first; zone 6 last</span>`
-      : `<span class="badge nozone">Not in an evacuation zone</span>`, inZone ? 'hurricane' : null);
-  if (aq) html += `<div${areaAttr('layer:cd', 'Air quality: averaged over the whole community district')}>` + row('Air quality (2024)', `PM2.5 ${aq.pm25} µg/m³ · NO₂ ${aq.no2} ppb<span class="meta">citywide ${DATA.airquality.city.pm25} and ${DATA.airquality.city.no2} · community district annual averages</span>`) + `</div>`;
-  if (hvi) html += `<div${areaAttr('zip', `Heat vulnerability: ZIP ${zip} (census approximation of the ZIP code)`)}>` + row('Heat vulnerability', `${hvi} of 5<span class="meta">Health department index for ZIP ${esc(zip)}; 5 = most at risk in heat waves</span>`) + `</div>`;
+      ? `<span class="badge zone${esc(hz)}">Zone ${esc(hz)}</span><span class="meta">Zone 1 evacuates first; zone 6 last · ${ds('epne-qv9x','city zone file')}; confirm on ${ext('https://finder.nyc.gov/hurricane','Know Your Zone')}</span>`
+      : `<span class="badge nozone">Not in an evacuation zone</span><span class="meta">${ds('epne-qv9x','city zone file')}; confirm on ${ext('https://finder.nyc.gov/hurricane','Know Your Zone')}</span>`, inZone ? 'hurricane' : null);
+  if (aq) html += `<div${areaAttr('layer:cd', 'Air quality: averaged over the whole community district')}>` + row('Air quality (2024)', `PM2.5 ${aq.pm25} µg/m³ · NO₂ ${aq.no2} ppb<span class="meta">citywide ${DATA.airquality.city.pm25} and ${DATA.airquality.city.no2} · community district annual averages, ${ds('c3uy-2p5r','NYC Community Air Survey')}</span>`) + `</div>`;
+  if (hvi) html += `<div${areaAttr('zip', `Heat vulnerability: ZIP ${zip} (census approximation of the ZIP code)`)}>` + row('Heat vulnerability', `${hvi} of 5<span class="meta">${ds('4mhf-duep','Health department index')} for ZIP ${esc(zip)}; 5 = most at risk in heat waves</span>`) + `</div>`;
   html += `<div${areaAttr('c:500', 'Named places: within 500 meters')}>` + later(['commonplace'], () => commonPlaceHtml(lat, lng)) + `</div>`;
   html += `<div id="trees"${areaAttr('c:200', 'Street trees: within 200 meters')}></div><div id="flood"></div>`;
   html += morelinks([
@@ -1085,8 +1137,9 @@ async function inspect(lat, lng, geoFeature=null, fromHistory=false){
     html += row('City Council', m ? `<a href="https://council.nyc.gov/district-${d}/" target="_blank" rel="noopener">${esc(m.name)}</a>${partyTag(m.party)}<span class="meta">District ${d}${m.role?' · '+esc(m.role):''}</span>` : `District ${d}`, 'council');
   }
   if (boro && O.borough[boro]){
-    html += row('Borough president', esc(O.borough[boro].bp));
-    html += row('District attorney', esc(O.borough[boro].da));
+    const off = OFFICE_SITES[boro] || {};
+    html += row('Borough president', off.bp ? ext(off.bp, esc(O.borough[boro].bp)) : esc(O.borough[boro].bp));
+    html += row('District attorney', off.da ? ext(off.da, esc(O.borough[boro].da)) : esc(O.borough[boro].da));
   }
   if (cong){
     const d = String(+cong.properties.cong_dist), m = O.congress[d];
@@ -1100,49 +1153,55 @@ async function inspect(lat, lng, geoFeature=null, fromHistory=false){
     const d = String(+asm.properties.assembly_district), m = O.assembly[d];
     html += row('State Assembly', m ? `<a href="https://nyassembly.gov/mem/?ad=${d.padStart(3,'0')}" target="_blank" rel="noopener">${esc(m.name)}</a>${partyTag(m.party)}<span class="meta">District ${d}</span>` : `District ${d}`, 'assembly');
   }
-  html += row('Mayor', `${esc(O.citywide.mayor.name)}${partyTag(O.citywide.mayor.party)}`);
-  html += row('Public advocate', `${esc(O.citywide.public_advocate.name)}${partyTag(O.citywide.public_advocate.party)}`);
-  html += row('Comptroller', `${esc(O.citywide.comptroller.name)}${partyTag(O.citywide.comptroller.party)}`);
-  html += row('United States Senate', O.citywide.us_senators.map(s=>esc(s.name)).join('<br>'));
+  html += row('Mayor', `${ext('https://www.nyc.gov/mayors-office', esc(O.citywide.mayor.name))}${partyTag(O.citywide.mayor.party)}`);
+  html += row('Public advocate', `${ext('https://www.pubadvocate.nyc.gov/', esc(O.citywide.public_advocate.name))}${partyTag(O.citywide.public_advocate.party)}`);
+  html += row('Comptroller', `${ext('https://comptroller.nyc.gov/', esc(O.citywide.comptroller.name))}${partyTag(O.citywide.comptroller.party)}`);
+  html += row('United States Senate', O.citywide.us_senators.map(s => {
+    const site = /schumer/i.test(s.name) ? 'https://www.schumer.senate.gov/' : /gillibrand/i.test(s.name) ? 'https://www.gillibrand.senate.gov/' : null;
+    return (site ? ext(site, esc(s.name)) : esc(s.name)) + partyTag(s.party);
+  }).join('<br>'));
   html += later(['elections'], () => {
     const edFeat = layerFeat('elections');
     if (!edFeat) return '';
     const e = edFeat.properties;
     let h = `<div${areaAttr('layer:elections', `Votes: election district ${e.ed}`)}><div class="subhead">How this election district voted</div>`;
+    const ARCH = 'https://joshgreenman1973.github.io/nyc-election-archive/', BOE24 = 'https://www.vote.nyc/page/election-results-summary-2024';
     if (e.g_win) h += row('2025 mayoral general', `${esc(e.g_win.split(' ').pop())} ${pct(e.g_pct)}<span class="meta">Mamdani ${pct(e.g_mamdani)} · Cuomo ${pct(e.g_cuomo)} · Sliwa ${pct(e.g_sliwa)} · ${fmt(e.g_ballots)} ballots</span>`, 'elections');
     if (e.p_win) h += row('2025 Democratic primary (final round)', `${esc(e.p_win.split(' ').pop())} ${pct(e.p_pct)}<span class="meta">Mamdani ${pct(e.p_mamdani)} · Cuomo ${pct(e.p_cuomo)} · ${fmt(e.p_ballots)} ballots</span>`, 'elections');
-    if (e.x_total) h += row('2024 presidential', `${e.x_harris >= e.x_trump ? 'Harris '+pct(e.x_harris) : 'Trump '+pct(e.x_trump)}<span class="meta">Harris ${pct(e.x_harris)} · Trump ${pct(e.x_trump)} of ${fmt(e.x_total)} votes cast for the two · citywide, Harris 69.4%${e.x_joint?` · counted jointly with ED ${e.x_joint}`:''}</span>`, 'elections');
+    if (e.x_total) h += row('2024 presidential', `${e.x_harris >= e.x_trump ? 'Harris '+pct(e.x_harris) : 'Trump '+pct(e.x_trump)}<span class="meta">Harris ${pct(e.x_harris)} · Trump ${pct(e.x_trump)} of ${fmt(e.x_total)} votes cast for the two · ${ext(BOE24, 'citywide, Harris 69.4%')}${e.x_joint?` · counted jointly with ED ${e.x_joint}`:''}</span>`, 'elections');
     else if (e.g_win) h += row('2024 presidential', `<span class="meta" style="display:inline">No separate 2024 tally — the board merged this district's votes in a way the certified file does not resolve</span>`);
-    h += `<div class="note" style="margin:2px 0 8px">Election district ${esc(e.ed)} — a few square blocks, so small numbers; the primary shows the final ranked-choice round. Certified Board of Elections results; districts the board combined may be missing a year.</div></div>`;
+    h += `<div class="note" style="margin:2px 0 8px">Election district ${esc(e.ed)} — a few square blocks, so small numbers; the primary shows the final ranked-choice round. Certified Board of Elections results: 2025 via the ${ext(ARCH,'NYC election archive')}, 2024 from the board's ${ext(BOE24,'certified results')}; districts the board combined may be missing a year.</div></div>`;
     return h;
   });
   html += morelinks([
     ['https://findmypollsite.vote.nyc/', 'Find your poll site'],
     ['https://vote.nyc/', 'Register to vote'],
   ]);
-  html += `<div class="note">Officeholders verified Nov. 18, 2026, against the City Council, House, State Senate and Assembly rosters. These are the people holding each seat now: winners of the Nov. 3, 2026, election take office Jan. 1, 2027 (State Legislature) and Jan. 3 (Congress).</div></section>`;
+  html += `<div class="note">Officeholders verified Nov. 18, 2026, against the ${ext('https://council.nyc.gov/districts/','City Council')}, ${ext('https://clerk.house.gov/Members','House')}, ${ext('https://www.nysenate.gov/senators-committees','State Senate')} and ${ext('https://nyassembly.gov/mem/','Assembly')} rosters. These are the people holding each seat now: winners of the Nov. 3, 2026, election take office Jan. 1, 2027 (State Legislature) and Jan. 3 (Congress).</div></section>`;
 
   /* ----- 3 · living here ----- */
   html += `<section class="blk" id="sec-living"><h3><span class="num">3</span> Living here</h3>`;
   // mobility first (the most universal daily need), then education, health, faith, then block conditions
   html += `<div class="subhead" style="margin-top:0">Getting around</div>` + subwayHtml(lat,lng) + later(['busstops'], () => busHtml(lat,lng)) + `<div id="bike"></div>
     <div class="morelinks" style="margin-top:6px"><a href="#" id="reach45btn" style="border-color:var(--gold-deep)">Show my 45-minute transit reach</a></div>
-    <div id="reach45stat"></div>`;
+    <div id="reach45stat"></div>
+    <div class="note" style="margin:4px 0 6px">Stations from the MTA's ${ext(NYSD('39hk-dx4f'),'subway station list')}, stops from its ${ext(NYSD('2ucp-7wg5'),'bus stop file')} and bikes from the ${ext('https://gbfs.citibikenyc.com/gbfs/gbfs.json','Citi Bike live feed')}. Walk times are straight-line at 80 meters a minute.</div>`;
   html += `<div class="subhead">Groceries</div>` + supermarketHtml(lat,lng);
   html += `<div class="subhead">Eating nearby</div><div${areaAttr('c:800', 'Restaurants: within 800 meters, about a 10 minute walk')}>` + later(['restaurants'], () => cuisineHtml(lat,lng)) + `</div>`;
   html += `<div class="subhead">Play</div><div${areaAttr('c:400,800', 'Parks and play: within 5 and 10 minute walks (400 and 800 meters)')}>` + later(['play'], () => playHtml(lat,lng)) + `</div>`;
   html += `<div class="subhead">Schools</div>`;
-  if (sd) html += row('School district', `District ${+sd.properties.schooldist}`, 'schooldist');
-  html += zoneRow('Zoned elementary', es?.properties, 'eszones');
-  if (ms?.properties.label) html += zoneRow('Zoned middle school', ms.properties, 'mszones');
+  const sdNum = sd ? +sd.properties.schooldist : null;
+  if (sd) html += row('School district', `District ${sdNum}`, 'schooldist');
+  html += zoneRow('Zoned elementary', es?.properties, 'eszones', sdNum);
+  if (ms?.properties.label) html += zoneRow('Zoned middle school', ms.properties, 'mszones', sdNum);
   html += nearestSchools(lat,lng) + `
-  <div class="note" style="margin-bottom:4px">Zones are 2024-2025; locations are the Department of Education's latest published point file (2019-20) with 2025-26 enrollment; reading and math proficiency are the 2026 state tests and graduation rates are the class of 2025 (four-year, June), all from the Department of Education's InfoHub; schools with no 2025-26 enrollment, most of them closed or merged, are left out — confirm with MySchools before enrolling. School links go to the DOE page; "profile" links go to InsideSchools.</div>`;
+  <div class="note" style="margin-bottom:4px">Zones are the city's 2024-2025 ${ds('cmjf-yawu','elementary')} and ${ds('t26j-jbq7','middle school')} zone files; locations are the Department of Education's latest published ${ds('a3nt-yts4','point file')} (2019-20) with 2025-26 enrollment; reading and math proficiency are the 2026 ${ext('https://infohub.nyced.org/reports/academics/test-results','state tests')} and graduation rates are the ${ext('https://infohub.nyced.org/reports/academics/graduation-results','class of 2025')} (four-year, June), all from the Department of Education's InfoHub; schools with no 2025-26 enrollment, most of them closed or merged, are left out — confirm with MySchools before enrolling. School links go to the DOE page; "profile" links go to InsideSchools.</div>`;
   html += `<div class="subhead">Colleges nearby</div>` + collegeHtml(lat,lng);
   html += `<div class="subhead">Health</div>` + hospitalHtml(lat,lng);
   html += `<div class="subhead">Faith</div>` + later(['worship'], () => worshipHtml(lat,lng));
   html += `<div class="subhead">Arts and culture</div>` + later(['artsvenues'], () => artsHtml(lat,lng)) + libraryHtml(lat,lng) + later(['publicart'], () => publicArtHtml(lat,lng));
   html += `<div class="subhead">The block, day to day</div>`;
-  if (dsny) html += row('Sanitation district', `${esc(dsny.properties.district)}<span class="meta">Department of Sanitation collection district</span>`, 'dsny');
+  if (dsny) html += row('Sanitation district', `${esc(dsny.properties.district)}<span class="meta">Department of Sanitation ${ds('i6mn-amj2','collection district')}</span>`, 'dsny');
   html += `<div id="c311" style="margin-top:10px"${areaAttr('c:250', '311 complaints: within 250 meters')}><span class="spin"></span> 311 complaints…</div>
     <div id="food" style="margin-top:12px"${areaAttr('c:200', 'Restaurant grades: within 200 meters')}><span class="spin"></span> Restaurant grades…</div>
     <div id="rats" style="margin-top:12px"${areaAttr('c:200', 'Rat inspections: within 200 meters')}></div>`;
@@ -1183,7 +1242,6 @@ async function inspect(lat, lng, geoFeature=null, fromHistory=false){
   document.querySelectorAll('#panelbody a[data-biv]').forEach(a =>
     a.addEventListener('click', e => { e.preventDefault(); showBivMap(+a.dataset.biv); }));
 
-  fetchElevation(lat,lng);
   const ctx = {lat,lng,bbl,revDist,revFailed,geoOsm,nta,zip,precinct: pp ? +pp.properties.precinct : null,token:Symbol()};
   // snapshot for the compare mode
   const D0 = nta ? DATA.nta_demographics[nta.properties.nta2020] : null;
@@ -1195,6 +1253,7 @@ async function inspect(lat, lng, geoFeature=null, fromHistory=false){
   };
   FILE_P.elections.then(() => { if (!stale(ctx)) ctx.report.ed = layerFeat('elections')?.properties || null; });
   activeCtx = ctx;
+  fetchElevation(ctx);
   $('comparebtn')?.addEventListener('click', () => {
     if (!comparePin || comparePin.token === ctx.token){
       comparePin = {token: ctx.token, report: ctx.report};
@@ -1316,7 +1375,7 @@ function crossedBlock(nta){
   if (!rows) return '';
   return `<section class="blk" id="sec-crossed"${areaAttr('layer:nta', `Two factors: the whole of ${nta.properties.ntaname}`)}><h3><span class="num">9</span> Two factors at once</h3>
     <ul class="toplist" style="margin-top:0">${rows}</ul>
-    <div class="note">Each pairing places this neighborhood in the bottom, middle or top third of all neighborhoods on two indicators at once. "Map" paints the whole city by that pairing so you can see where this point sits in the pattern. Crossing two indicators shows correlation, not cause, and the three-way classing hides all the variation within each third.</div></section>`;
+    <div class="note">Each pairing places this neighborhood in the bottom, middle or top third of all neighborhoods on two indicators at once. "Map" paints the whole city by that pairing so you can see where this point sits in the pattern. Crossing two indicators shows correlation, not cause, and the three-way classing hides all the variation within each third. Each indicator's source and window is in the <a href="methodology.html#crossed">methodology</a>.</div></section>`;
 }
 function showBivMap(i){
   clearBivMap();
@@ -1416,8 +1475,9 @@ function snapshotBlock(lat, lng, nta, boro){
   const aw = u18 && ratioWord(u18/CITY.under18_pct, 'more children than the city average', 'fewer children than the city average');
   if (aw) hasParts.push(aw);
   const frames = [];
-  if (isParts.length) frames.push('is ' + isParts.join(', '));
-  if (hasParts.length) frames.push('has ' + hasParts.join(', '));
+  // "has A, B and C": a bare comma list read as a fragment ("has A, B, C")
+  if (isParts.length) frames.push('is ' + andList(isParts));
+  if (hasParts.length) frames.push('has ' + andList(hasParts));
   const sentence = (isParts.length + hasParts.length) >= 2
     ? `${esc(nta.properties.ntaname)} ${frames.join(' and ')} — all of it from the numbers and caveats below.`
     : '';
@@ -1433,17 +1493,17 @@ function altNeighborhoods(lat, lng, nta, props){
   // official tabulation-area name plus its hyphen components, so we don't echo a name the panel already shows
   const officialParts = [nta.properties.ntaname, ...nta.properties.ntaname.replace(/\([^)]*\)/g,'').split('-')].map(npNorm);
   const out = [];
-  const add = n => {
+  const add = (n, url) => {
     if (!n) return;
     const k = npNorm(n);
-    if (!k || officialParts.some(o=>o && (o===k || o.includes(k) || k.includes(o))) || out.some(x=>npNorm(x)===k)) return;
-    out.push(n);
+    if (!k || officialParts.some(o=>o && (o===k || o.includes(k) || k.includes(o))) || out.some(x=>npNorm(x.name)===k)) return;
+    out.push({name:n, url});
   };
   const cw = lookup(LAYERS.hoods_whong, lat, lng);   // Chris Whong's curated, open-licensed set (386)
-  if (cw) add(cw.properties.name);
+  if (cw) add(cw.properties.name, 'https://github.com/chriswhong/nyc-neighborhood-boundaries');
   const mm = lookup(LAYERS.hoods_alt, lat, lng);     // community-drawn Google map (503)
-  if (mm) add(mm.properties.name);
-  add(props.neighbourhood);                          // the geocoder's gazetteer (Who's On First)
+  if (mm) add(mm.properties.name, 'https://www.google.com/maps/d/viewer?mid=1c8sYYoYTy-_b7ml3O5Y5ArkS3eRM1W0');
+  add(props.neighbourhood, 'https://whosonfirst.org/');   // the geocoder's gazetteer (Who's On First)
   return out.slice(0,3);
 }
 function morelinks(items){
@@ -1452,11 +1512,13 @@ function morelinks(items){
 }
 
 /* ---------- elevation ---------- */
-async function fetchElevation(lat,lng){
+async function fetchElevation(ctx){
+  const {lat,lng} = ctx;
   try{
     const r = await fetch(`https://epqs.nationalmap.gov/v1/json?x=${lng}&y=${lat}&units=Meters&wkid=4326&includeDate=false`);
     const v = (await r.json()).value;
-    if (v!=null && isFinite(v)) $('elev').textContent = ` · ${Math.round(v*3.281)} ft above sea level`;
+    // a slow answer for the previous point must not land in this one's header
+    if (!stale(ctx) && v!=null && isFinite(v) && v > -50 && $('elev')) $('elev').innerHTML = ` · ${ext('https://apps.nationalmap.gov/epqs/', `${Math.round(v*3.281)} ft above sea level`)}`;
   }catch(e){}
 }
 
@@ -1515,7 +1577,7 @@ function commonPlaceHtml(lat,lng){
   h += `<ul class="toplist">` + near.map(p => `<li class="poi" data-lat="${p.lat}" data-lng="${p.lng}" data-name="${esc(p.name)}">
     <span>${esc(p.name)}<span class="sub">${esc(p.type.toLowerCase())}${p.bin?' · building '+p.bin:''}</span></span>
     <span class="n">${p.d<60?'here':walkmin(p.d)+' min'}</span></li>`).join('') + `</ul>`;
-  h += `<div class="note" style="margin:0 0 4px">From CommonPlace, the gazetteer behind the city's geocoder — the file that lets a city system turn a name like "PS 61" into a building and a coordinate. Its stated purpose is to aid dispatch, so it covers what agencies get called out to rather than what is notable: a Home Depot and a park comfort station are both in it, and most storefronts are not. Categories are the city's own. NYPD-sourced entries other than public-safety sites are withheld here because the agency's data dictionary bars redistributing them. It is also not a record of what is open: entries carry no status field and are rarely retired, so a school, day care or store that has since closed can stay on this list for years. Source last updated ${esc(D.modified||'—')}.</div>`;
+  h += `<div class="note" style="margin:0 0 4px">From ${ds('t95h-5fsr','CommonPlace')}, the gazetteer behind the city's geocoder — the file that lets a city system turn a name like "PS 61" into a building and a coordinate. Its stated purpose is to aid dispatch, so it covers what agencies get called out to rather than what is notable: a Home Depot and a park comfort station are both in it, and most storefronts are not. Categories are the city's own. NYPD-sourced entries other than public-safety sites are withheld here because the agency's data dictionary bars redistributing them. It is also not a record of what is open: entries carry no status field and are rarely retired, so a school, day care or store that has since closed can stay on this list for years. Source last updated ${esc(D.modified||'—')}.</div>`;
   return h;
 }
 function hospitalHtml(lat,lng){
@@ -1533,7 +1595,7 @@ function hospitalHtml(lat,lng){
     <span class="n">${miles(h.d)}</span></li>`;
   return `<div class="row"><span class="k">Nearest hospitals</span><span class="v"></span></div>
     <ul class="toplist">` + picks.map(li).join('') + `</ul>
-    <div class="note" style="margin:0 0 4px">Licensed hospital campuses and freestanding emergency departments from the state health department's facility file, straight-line distances; outpatient-only sites are left out. Emergency-room status is hand-checked and can change as departments open and close — verify before relying on it. In an emergency call 911, which routes to the right place.</div>`;
+    <div class="note" style="margin:0 0 4px">Licensed hospital campuses and freestanding emergency departments from the state health department's ${ext('https://health.data.ny.gov/d/vn5v-hh5r','facility file')}, straight-line distances; outpatient-only sites are left out. Emergency-room status is hand-checked and can change as departments open and close — verify before relying on it. In an emergency call 911, which routes to the right place.</div>`;
 }
 function collegeHtml(lat,lng){
   const near = DATA.colleges.map(c => ({name:c[0], lat:c[1], lng:c[2], total:c[3], control:c[4], url:c[5], d:haversine(lat,lng,c[1],c[2])}))
@@ -1544,7 +1606,7 @@ function collegeHtml(lat,lng){
     `<li class="poi" data-lat="${c.lat}" data-lng="${c.lng}" data-name="${esc(c.name)}">
       <span>${c.url?`<a href="${esc(webUrl(c.url))}" target="_blank" rel="noopener">${esc(c.name)}</a>`:esc(c.name)}<span class="sub">${c.total?fmt(c.total)+' students · ':''}${esc(c.control.toLowerCase())}</span></span>
       <span class="n">${miles(c.d)}</span></li>`).join('') + `</ul>
-    <div class="note" style="margin:0 0 6px">From the college map's campus list; enrollment is fall 2024 federal data (IPEDS, via the Urban Institute). Campuses that reported no fall 2024 enrollment, most of them closed, are left out.</div>`;
+    <div class="note" style="margin:0 0 6px">From the ${ext('https://joshgreenman1973.github.io/nyc-college-map/','college map')}'s campus list; enrollment is fall 2024 federal data (IPEDS, via the ${ext('https://educationdata.urban.org/','Urban Institute')}). Campuses that reported no fall 2024 enrollment, most of them closed, are left out.</div>`;
 }
 function supermarketHtml(lat,lng){
   const near = DATA.supermarkets.map(s => ({name:s[0], lat:s[1], lng:s[2], d:haversine(lat,lng,s[1],s[2])}))
@@ -1553,7 +1615,7 @@ function supermarketHtml(lat,lng){
   return `<ul class="toplist">`+near.map(s =>
     `<li class="poi" data-lat="${s.lat}" data-lng="${s.lng}" data-name="${esc(s.name)}">
       <span>${esc(s.name)}</span><span class="n">${walkmin(s.d)} min</span></li>`).join('')+`</ul>
-    <div class="note" style="margin:0 0 6px">Real supermarkets only: ${fmt(DATA.supermarkets.length)} stores from the state's licensed retail-food file, kept when they match a known supermarket operator or carry "supermarket" in their name — the raw file lists every licensed food retailer, breweries and bodegas included, so a name-and-chain filter beats trusting the category. Independents named like delis may be missed.</div>`;
+    <div class="note" style="margin:0 0 6px">Real supermarkets only: ${fmt(DATA.supermarkets.length)} stores from the state's ${ext(NYSD('9a8c-vfzj'),'licensed retail-food file')} (its Oct. 14, 2026, update), kept when they match a known supermarket operator or carry "supermarket" in their name — the raw file lists every licensed food retailer, breweries and bodegas included, so a name-and-chain filter beats trusting the category. Independents named like delis may be missed.</div>`;
 }
 // what is on the plate within a short walk — counts and character from the restaurant-cuisine dataset
 const CUISINE_GENERIC = new Set(['', 'Other', 'Not Listed/Not Applicable']);
@@ -1610,7 +1672,7 @@ function cuisineHtml(lat,lng){
     ${bars ? `<div class="cbars">${bars}</div>` : ''}
     ${standLine}
     ${picks.length ? `<ul class="toplist">${picks.map(li).join('')}</ul>` : ''}
-    <div class="note" style="margin:0 0 6px">Every establishment in the city's restaurant-inspection file (${fmt(R.cityTotal)} citywide), counted once. "Cuisine" is a single coarse label the owner self-reports from a fixed city list, so it flattens regional cooking ("Chinese" covers every region; "Spanish" here means Spanish-Caribbean/Latino food) and roughly a tenth are blank or "Other" — the breakdown leaves those out. "Stands out for" compares this spot's cuisine mix to the citywide mix. The file carries no closure flag and a permit runs two years, so a restaurant that has closed can linger in it: places with no inspection in the past two years are dropped here, and the last inspection date is printed for anything not inspected within the past year.</div>`;
+    <div class="note" style="margin:0 0 6px">Every establishment in the city's ${ds('43nn-pn8j','restaurant-inspection file')} (${fmt(R.cityTotal)} citywide${R.built?` in the ${apDay(new Date(R.built+'T12:00:00'))} snapshot`:''}), counted once. "Cuisine" is a single coarse label the owner self-reports from a fixed city list, so it flattens regional cooking ("Chinese" covers every region; "Spanish" here means Spanish-Caribbean/Latino food) and roughly a tenth are blank or "Other" — the breakdown leaves those out. "Stands out for" compares this spot's cuisine mix to the citywide mix. The file carries no closure flag and a permit runs two years, so a restaurant that has closed can linger in it: places with no inspection in the past two years are dropped here, and the last inspection date is printed for anything not inspected within the past year.</div>`;
 }
 
 /* flood: live point-in-polygon checks on two city layers */
@@ -1624,7 +1686,7 @@ async function fetchFlood(ctx){
     ]);
     if (stale(ctx) || !$('flood')) return;
     const inSandy = +(sandy[0]?.n||0) > 0, inFp = +(fp[0]?.n||0) > 0;
-    $('flood').innerHTML = row('Flooding', `${inSandy?'<span class="badge zone1">Flooded during Sandy</span>':'<span class="badge nozone">Did not flood during Sandy</span>'} ${inFp?'<span class="badge zone3">In the 2050s floodplain</span>':''}<span class="meta">Sandy (2012) actual inundation · projected 1-in-100-year coastal floodplain for the 2050s. Street-level stormwater flooding from cloudbursts is a separate risk these layers do not capture.</span>`);
+    $('flood').innerHTML = row('Flooding', `${inSandy?'<span class="badge zone1">Flooded during Sandy</span>':'<span class="badge nozone">Did not flood during Sandy</span>'} ${inFp?'<span class="badge zone3">In the 2050s floodplain</span>':''}<span class="meta">${ds('5xsi-dfpx','Sandy (2012) actual inundation')} · ${ds('27ya-gqtm','projected 1-in-100-year coastal floodplain for the 2050s')}. Street-level stormwater flooding from cloudbursts is a separate risk these layers do not capture.</span>`);
   }catch(e){ if(!stale(ctx)&&$('flood')) $('flood').innerHTML=''; }
 }
 
@@ -1682,7 +1744,7 @@ async function show45Reach(ctx){
   reach45Layer = L.layerGroup(circles).addTo(map);
   fitVisible(L.featureGroup(circles).getBounds(), false);
   if ($('reach45stat')) $('reach45stat').innerHTML =
-    `<div class="note" style="margin:4px 0 6px"><b>${fmt(reached)} of ${T.stations.length} subway stations</b> reachable within 45 minutes from this point (walk + wait + ride + transfers, subway only — the engine behind the 45-minute city map). <span id="reach45clear" style="text-decoration:underline;cursor:pointer">Clear</span></div>`;
+    `<div class="note" style="margin:4px 0 6px"><b>${fmt(reached)} of ${T.stations.length} subway stations</b> reachable within 45 minutes from this point (walk + wait + ride + transfers, subway only — the engine behind the ${ext('https://joshgreenman1973.github.io/experiments/45-minute-city/','45-minute city map')}). <span id="reach45clear" style="text-decoration:underline;cursor:pointer">Clear</span></div>`;
   $('reach45clear')?.addEventListener('click', () => { if(reach45Layer){map.removeLayer(reach45Layer); reach45Layer=null;} $('reach45stat').innerHTML=''; });
 }
 const R45STYLE = {stroke:false, fillColor:'#5698b9', fillOpacity:.25, interactive:false};
@@ -1746,7 +1808,7 @@ function playHtml(lat,lng){
     `<li class="poi" data-lat="${x.lat}" data-lng="${x.lng}" data-name="${esc(x.name)}">
       <span>${esc(x.name)}<span class="sub">${esc(x.kind)}${x.sports?' · '+esc(x.sports.replace(/,/g,', ')):''}</span></span>
       <span class="n">${walkmin(x.d)} min</span></li>`).join('')+`</ul>`;
-  h += `<div class="note" style="margin:0 0 6px">Parks are real park land from the parks department's property map, triangles and plazas included and malls, strips and parkways left out, measured to the nearest point on the park's edge. Play spots are the playground explorer's 6,735 playgrounds, courts, spray showers, pools and recreation centers. Straight-line walk times; entrances can add a block or two.</div>`;
+  h += `<div class="note" style="margin:0 0 6px">Parks are real park land from the parks department's ${ds('enfh-gkve','property map')}, triangles and plazas included and malls, strips and parkways left out, measured to the nearest point on the park's edge. Play spots are the ${ext('https://joshgreenman1973.github.io/nyc-playground-explorer/','playground explorer')}'s 6,735 playgrounds, courts, spray showers, pools and recreation centers. Straight-line walk times; entrances can add a block or two.</div>`;
   return h;
 }
 function libraryHtml(lat,lng){
@@ -1758,7 +1820,7 @@ function libraryHtml(lat,lng){
     `<li class="poi" data-lat="${l.lat}" data-lng="${l.lng}" data-name="${esc(l.name)}">
       <span>${esc(l.name)}<span class="sub">${esc(l.sys)}</span></span>
       <span class="n">${walkmin(l.d)} min</span></li>`).join('')+`</ul>
-    <div class="note" style="margin:0 0 8px">All 227 public library branches (New York, Brooklyn and Queens systems), from the city facilities database. Check the branch for current hours.</div>`;
+    <div class="note" style="margin:0 0 8px">All 227 public library branches (New York, Brooklyn and Queens systems), from the city ${ds('ji82-xba5','facilities database')}. Check the branch for current hours.</div>`;
 }
 function artsHtml(lat,lng){
   const av = DATA.artsvenues.map(x => ({name:x[0], cat:x[1], lat:x[2], lng:x[3], url:x[4], d:haversine(lat,lng,x[2],x[3])}))
@@ -1774,7 +1836,7 @@ function artsHtml(lat,lng){
     `<li class="poi" data-lat="${x.lat}" data-lng="${x.lng}" data-name="${esc(x.name)}">
       <span>${x.url?`<a href="${esc(webUrl(x.url))}" target="_blank" rel="noopener">${esc(x.name)}</a>`:esc(x.name)}<span class="sub">${esc(x.cat.replace('_',' '))}</span></span>
       <span class="n">${walkmin(x.d)} min</span></li>`).join('')+`</ul>
-    <div class="note" style="margin:0 0 8px">From the arts map's 2,119 curated venues — galleries, theaters, museums, libraries, bookstores, music and more, capped at two per category for variety.</div>`;
+    <div class="note" style="margin:0 0 8px">From the ${ext('https://joshgreenman1973.github.io/experiments/nyc-arts-map/','arts map')}'s 2,119 curated venues — galleries, theaters, museums, libraries, bookstores, music and more, capped at two per category for variety.</div>`;
 }
 function publicArtHtml(lat,lng){
   const pool = DATA.publicart.map(x => ({title:x[0], artist:x[1], lat:x[2], lng:x[3], src:x[4], yr:x[5], d:haversine(lat,lng,x[2],x[3])}))
@@ -1791,9 +1853,9 @@ function publicArtHtml(lat,lng){
   return `<div class="row"><span class="k">Public art nearby</span><span class="v"></span></div>
     <ul class="toplist">`+near.map(x =>
     `<li class="poi" data-lat="${x.lat}" data-lng="${x.lng}" data-name="${esc(x.title)}">
-      <span>${esc(x.title)}<span class="sub">${[x.artist, x.yr, x.src==='monument'?'parks monument':'Percent for Art'].filter(Boolean).map(esc).join(' · ')}</span></span>
+      <span>${esc(x.title)}<span class="sub">${[x.artist, x.yr].filter(Boolean).map(esc).concat(x.src==='monument' ? ds('6rrm-vxj9','parks monuments') : ds('2pg3-gcaa','Public Design Commission inventory')).join(' · ')}</span></span>
       <span class="n">${walkmin(x.d)} min</span></li>`).join('')+`</ul>
-    <div class="note" style="margin:0 0 6px">Permanent works from the parks monuments catalog and the Percent for Art program — a subset of the <a href="https://joshgreenman1973.github.io/experiments/nyc-public-art-map/" target="_blank" rel="noopener">full public art map</a>, which also covers transit art and temporary installations.</div>`;
+    <div class="note" style="margin:0 0 6px">Permanent works from the parks department's ${ds('6rrm-vxj9','monuments catalog')} and the Public Design Commission's ${ds('2pg3-gcaa','outdoor public art inventory')} of city-owned works — a subset of the <a href="https://joshgreenman1973.github.io/experiments/nyc-public-art-map/" target="_blank" rel="noopener">full public art map</a>, which also covers transit art and temporary installations.</div>`;
 }
 function worshipHtml(lat,lng){
   const all = DATA.worship.map(w => ({name:w[0], denom:w[1], lat:w[2], lng:w[3], d:haversine(lat,lng,w[2],w[3])}))
@@ -1809,7 +1871,7 @@ function worshipHtml(lat,lng){
     `<li class="poi" data-lat="${w.lat}" data-lng="${w.lng}" data-name="${esc(w.name)}">
       <span>${esc(w.name)}<span class="sub">${esc(w.denom)}</span></span>
       <span class="n">${walkmin(w.d)} min</span></li>`).join('') + `</ul>
-    <div class="note" style="margin:0 0 6px">Nearest houses of worship from the religion map's database of 2,847 congregations, at most two of any one denomination so the list shows the range nearby. Coverage is broad but not complete, and congregations move.</div>`;
+    <div class="note" style="margin:0 0 6px">Nearest houses of worship from the ${ext('https://joshgreenman1973.github.io/nyc-religion-map/','religion map')}'s database of 2,847 congregations, at most two of any one denomination so the list shows the range nearby. Coverage is broad but not complete, and congregations move.</div>`;
 }
 function busHtml(lat,lng){
   const near = DATA.busstops.map(s => ({name:s[0],routes:s[1],lat:s[2],lng:s[3],d:haversine(lat,lng,s[2],s[3])}))
@@ -1853,7 +1915,8 @@ async function fetchLot(ctx){
     return;
   }
   try{
-    const rows = await soda('64uk-42ks', {'$select':'address,zonedist1,zonedist2,overlay1,spdist1,landuse,ownername,yearbuilt,numfloors,unitsres,unitstotal,lotarea,bldgarea,assesstot,landmark,builtfar,residfar,commfar','bbl':parseInt(bbl,10)});
+    const qLot = {'$select':'address,zonedist1,zonedist2,overlay1,spdist1,landuse,ownername,yearbuilt,numfloors,unitsres,unitstotal,lotarea,bldgarea,assesstot,landmark,builtfar,residfar,commfar,version','bbl':parseInt(bbl,10)};
+    const rows = await soda('64uk-42ks', qLot);
     if (stale(ctx)) return;
     const d = rows[0];
     if (!d){ el.innerHTML = `<span class="note" style="margin:0">No property record found for this lot.</span>`; return; }
@@ -1876,7 +1939,7 @@ async function fetchLot(ctx){
       [`https://zola.planning.nyc.gov/l/lot/${boroId}/${block}/${lot}`, 'Full zoning on ZoLa'],
       [`http://a836-acris.nyc.gov/bblsearch/bblsearch.asp?borough=${boroId}&block=${block}&lot=${lot}`, 'Deeds and mortgages (ACRIS)'],
     ]);
-    h += `<div class="note">From the Department of City Planning's Primary Land Use Tax Lot Output (PLUTO) file, queried live.</div>`;
+    h += `<div class="note">From the Department of City Planning's ${ds('64uk-42ks','Primary Land Use Tax Lot Output (PLUTO)')} file${d.version?`, release ${esc(d.version)}`:''}, queried live · ${qry('64uk-42ks', qLot, "this lot’s record")}.</div>`;
     el.innerHTML = h;
     fetchHpd(ctx, boroId, block, lot, +rows[0].unitsres);
     fetchSales(ctx, boroId, block);
@@ -1907,7 +1970,7 @@ async function fetchSales(ctx, boroId, block){
     const list = [...new Set(blks.map(b=>+b.block).filter(Number.isFinite).concat(block ? [+block] : []))];
     let h = '';
     const ar = askingRent(ctx.nta);
-    if (ar) h += row('Median asking rent', `${money(ar.rent)}<span class="meta">${esc(ar.area)}, ${esc(ar.month)} (StreetEasy listings). Asking rent is what vacant units list for — most tenants, especially in stabilized units, pay less than this.</span>`);
+    if (ar) h += row('Median asking rent', `${money(ar.rent)}<span class="meta">${esc(ar.area)}, ${esc(ar.month)} (${ext('https://streeteasy.com/blog/data-dashboard/','StreetEasy listings')}). Asking rent is what vacant units list for — most tenants, especially in stabilized units, pay less than this.</span>`);
     const label = 'Property sales within about 400 meters';
     if (!list.length){ $('sales').innerHTML = h + row(label,'None recorded'); return; }
     const where = `borough='${boroId}' AND block::number in(${list.join(',')}) AND sale_price::number > 10000`;
@@ -1922,7 +1985,7 @@ async function fetchSales(ctx, boroId, block){
     if (!n){ $('sales').innerHTML = h + row(label + span,'None recorded'); return; }
     h += row(label + span, `${fmt(n)}<span class="meta">median ${money(+agg[0].med)} (all property types mixed)</span>`);
     h += `<ul class="toplist">`+rows.map(r=>`<li><span>${esc(niceAddress(titleWords(r.address)))}<span class="sub">${esc((r.building_class_category||'').replace(/^\d+\s*/,'').toLowerCase())}</span></span><span class="n">${money(r.sale_price)}<span class="sub" style="text-align:right">${monthYear(r.sale_date)}</span></span></li>`).join('')+`</ul>`;
-    h += `<div class="note">Department of Finance rolling sales, which cover the latest 12 months the department has published; deed transfers of $10,000 or less are excluded. "Within about 400 meters" means on a tax block with at least one lot centered in a box about 400 meters out from this point.</div>`;
+    h += `<div class="note">Department of Finance ${ds('usep-8jbt','rolling sales')} (${qry('usep-8jbt', {'$select':'count(*) as n, median(sale_price::number) as med','$where':where})}), which cover the latest 12 months the department has published; deed transfers of $10,000 or less are excluded. "Within about 400 meters" means on a tax block with at least one lot centered in a box about 400 meters out from this point.</div>`;
     $('sales').innerHTML = h;
   }catch(e){ if(!stale(ctx)&&$('sales')) $('sales').innerHTML=''; }
 }
@@ -1952,12 +2015,12 @@ async function fetchHousing(ctx){
     // the marshals' feed switched from "Residential"/"Commercial" to "R"/"C" in late 2025; count both spellings
     const res = ev.filter(x=>/^r/i.test(x.residential_commercial_ind||'')).reduce((s,x)=>s+ +x.n,0);
     const tot = ev.reduce((s,x)=>s+ +x.n,0);
-    h += row('Marshal evictions within ~500 meters, last 12 months', `${fmt(tot)}<span class="meta">${fmt(res)} residential</span>`);
+    h += row(`Marshal evictions within ~500 meters since ${sinceDay(365)}`, `${fmt(tot)}<span class="meta">${fmt(res)} residential · ${ds('6z8x-wfk4','marshals’ eviction file')}</span>`);
   }
   const units = ahTot && ahTot[0] ? +ahTot[0].units || 0 : 0;
   if (ah && ah.length && units){
     const np = +ahTot[0].projects || 0;
-    h += row('City-financed affordable housing nearby, last 5 years', `${fmt(units)} units<span class="meta">${np>1?`${fmt(np)} projects · largest: `:''}${esc(projectName(ah[0].project_name))}</span>`);
+    h += row(`City-financed affordable housing started nearby since ${sinceDay(365*5)}`, `${fmt(units)} units<span class="meta">${np>1?`${fmt(np)} projects · largest: `:''}${esc(projectName(ah[0].project_name))} · ${ds('hg8x-zxpr','housing production file')}</span>`);
   }
   if (ev || units) h +=`<div class="note" style="margin:0">Evictions counted are marshal-executed only — the end of the process; filings, which are far more numerous, are not in this feed. Affordable-housing units are city-financed projects only.</div>`;
   $('housing').innerHTML = h;
@@ -1974,7 +2037,7 @@ async function fetchHpd(ctx, boroId, block, lot, unitsres){
     const byClass = Object.fromEntries(rows.map(x=>[x.class,+x.n]));
     // class I is an order (vacate, lead, etc.), not a hazard class; show it so the parts add up to the total
     const classes = ['A','B','C'].concat(byClass.I ? ['I'] : []);
-    $('hpd').innerHTML = row('Open housing violations', `${fmt(total)}<span class="meta">${classes.map(c=>`class ${c}: ${byClass[c]||0}`).join(' · ')} (C is most serious${byClass.I?'; I is an order such as a vacate or lead order':''})</span>`);
+    $('hpd').innerHTML = row('Open housing violations', `${fmt(total)}<span class="meta">${classes.map(c=>`class ${c}: ${byClass[c]||0}`).join(' · ')} (C is most serious${byClass.I?'; I is an order such as a vacate or lead order':''}) · ${ds('wvxf-dwi5','housing department violations')}, open as of today</span>`);
   }catch(e){}
 }
 
@@ -1983,22 +2046,26 @@ async function fetchLiving(ctx){
   const {lat,lng} = ctx;
   // 311 — render the local list immediately, patch in the citywide comparison when it resolves
   const since311 = daysAgoISO(90);
-  soda('erm2-nwe9',{'$select':'complaint_type,count(*) as n',
+  const q311 = {'$select':'complaint_type,count(*) as n',
     '$where':`within_circle(location, ${lat}, ${lng}, 250) AND created_date >= '${since311}'`,
-    '$group':'complaint_type','$order':'n DESC','$limit':1000})
+    '$group':'complaint_type','$order':'n DESC','$limit':1000};
+  soda('erm2-nwe9', q311)
   .then(rows => {
     if (stale(ctx)||!$('c311')) return;
     const total = rows.reduce((s,x)=>s+ +x.n,0); // every complaint type is returned (no cap), so this is the full count
     ctx.report.c311 = {total};
     const noise = rows.filter(x=>/^noise/i.test(x.complaint_type||'')).reduce((s,x)=>s+ +x.n,0);
-    let h = `<div class="row"><span class="k">311 complaints, last 90 days within 250 meters</span><span class="v bignum">${fmt(total)}</span></div>
-      <div class="row"><span class="k">Of which noise</span><span class="v">${fmt(noise)}${total?`<span class="meta">${Math.round(noise/total*100)}% of all complaints here · citywide, noise is about a fifth of all 311</span>`:''}</span></div>
+    let h = `<div class="row"><span class="k">311 complaints within 250 meters since ${sinceDay(90)} (90 days)</span><span class="v bignum">${fmt(total)}</span></div>
+      <div class="row"><span class="k">Of which noise</span><span class="v">${fmt(noise)}${total?`<span class="meta">${Math.round(noise/total*100)}% of all complaints here<span id="c311noise"></span></span>`:''}</span></div>
       <div class="note" style="margin:0 0 6px" id="c311cmp"><span class="spin"></span> comparing to the citywide average…</div>`;
     if (rows.length) h += `<ul class="toplist">`+rows.slice(0,5).map(x=>`<li><span>${esc(unshout(x.complaint_type))}</span><span class="n">${fmt(x.n)}</span></li>`).join('')+`</ul>`;
+    h += `<div class="note" style="margin:0 0 6px">From the city's ${ds('erm2-nwe9','311 service requests')}, every complaint type counted · ${qry('erm2-nwe9', q311, 'the query behind this count')}.</div>`;
     $('c311').innerHTML = h;
-    city311Total(since311).then(cityTotal => {
+    city311Total(since311).then(c => {
       if (stale(ctx)||!$('c311cmp')) return;
-      if (!cityTotal){ $('c311cmp').remove(); return; }
+      if (!c){ $('c311cmp').remove(); return; }
+      if (c.noise && total && $('c311noise')) $('c311noise').innerHTML = ` · citywide over the same days, ${(c.noise/c.total*100).toFixed(0)}% (${fmt(c.noise)} of ${fmt(c.total)})`;
+      const cityTotal = c.total;
       const expected = cityTotal * circleSqMi(250) / CITY_LAND_SQMI;
       let h = `${(total/expected).toFixed(1)}× the citywide average for an area this size (about ${fmt(Math.round(expected))})`;
       const per = perResident(ctx, total, cityTotal, 250);
@@ -2007,9 +2074,10 @@ async function fetchLiving(ctx){
     });
   }).catch(()=>{ if(!stale(ctx)&&$('c311')) $('c311').innerHTML='<span class="errnote">311 feed unavailable right now.</span>'; });
   // restaurants
-  soda('43nn-pn8j',{'$select':'camis,dba,grade,max(inspection_date) as d',
+  const qGrades = {'$select':'camis,dba,grade,max(inspection_date) as d',
     '$where':`within_circle(location, ${lat}, ${lng}, 200) AND grade IS NOT NULL AND inspection_date >= '${daysAgoISO(730)}'`,
-    '$group':'camis,dba,grade','$limit':400})
+    '$group':'camis,dba,grade','$limit':400};
+  soda('43nn-pn8j', qGrades)
   .then(rows => {
     if (stale(ctx)||!$('food')) return;
     const latest = {};
@@ -2024,13 +2092,14 @@ async function fetchLiving(ctx){
         <div class="g gC"><b>${count('C')}</b><span>grade C</span></div>
         <div class="g"><b>${vals.length-count('A')-count('B')-count('C')}</b><span>pending / other</span></div>
       </div>
-      <div class="note">Latest posted grade per restaurant, inspections from the last two years.</div>`;
+      <div class="note">Latest posted grade per restaurant, from inspections since ${sinceDay(730)} in the health department's ${ds('43nn-pn8j','inspection results')} · ${qry('43nn-pn8j', qGrades)}.</div>`;
   }).catch(()=>{ if(!stale(ctx)&&$('food')) $('food').innerHTML='<span class="errnote">Inspection feed unavailable right now.</span>'; });
   // rodent inspections, benchmarked against the citywide hit rate
-  Promise.all([
-    soda('p937-wjvj',{'$select':'result,count(*) as n',
+  const qRats = {'$select':'result,count(*) as n',
       '$where':`within_circle(location, ${lat}, ${lng}, 200) AND ${RAT_WINDOW()}`,
-      '$group':'result'}),
+      '$group':'result'};
+  Promise.all([
+    soda('p937-wjvj', qRats),
     cityRatRate(),
   ]).then(([rows, cityRate]) => {
     if (stale(ctx)||!$('rats')) return;
@@ -2041,9 +2110,9 @@ async function fetchLiving(ctx){
     const localRate = active/total*100;
     let cmp = '';
     if (cityRate!=null && total >= 5) cmp = ` — ${localRate>=cityRate*1.15?'worse than':localRate<=cityRate*0.85?'better than':'about'} the citywide hit rate of ${cityRate.toFixed(0)}%`;
-    $('rats').innerHTML = row('Rat inspections within 200 meters, last 12 months',
+    $('rats').innerHTML = row(`Rat inspections within 200 meters since ${sinceDay(365)}`,
       `${fmt(total)}<span class="meta">${fmt(active)} found rat activity (${localRate.toFixed(0)}%${cmp})</span>`)
-      + `<div class="note" style="margin:0">Inspectors mostly go where complaints send them, so this measures inspected sites, not all property — and few inspections nearby can mean few complaints rather than no rats.</div>`;
+      + `<div class="note" style="margin:0">Initial and compliance inspections in the health department's ${ds('p937-wjvj','rodent inspection file')} · ${qry('p937-wjvj', qRats)}. Inspectors mostly go where complaints send them, so this measures inspected sites, not all property — and few inspections nearby can mean few complaints rather than no rats.</div>`;
   }).catch(()=>{ if(!stale(ctx)&&$('rats')) $('rats').innerHTML=''; });
   // Citi Bike (live availability)
   citibikeData().then(stations => {
@@ -2104,7 +2173,7 @@ function fetchTrees(ctx){
       const common = (x.genusspecies||'').split(' - ')[1] || x.genusspecies;
       return `${esc(common)} (${fmt(x.n)})`;
     }).join(', ');
-    $('trees').innerHTML = row('Street trees within 200 meters', `${fmt(total)}<span class="meta">mostly ${top}</span>`);
+    $('trees').innerHTML = row('Street trees within 200 meters', `${fmt(total)}<span class="meta">mostly ${top} · living street trees in the parks department's ${ds('hn5i-inap','tree inventory')}, as of today</span>`);
   }).catch(()=>{ if(!stale(ctx)&&$('trees')) $('trees').innerHTML=''; });
 }
 
@@ -2118,7 +2187,7 @@ function vcrimeRow(nta){
   if (!D || !cr || D.vcrime_n == null || !D.pop || D.pop < 200) return '';
   const rate = D.vcrime_n/D.pop*1000;
   return `<div${areaAttr('layer:nta', `Violent street crime: the whole of ${nta.properties.ntaname}`)}>` + row(`Violent street crime across ${esc(nta.properties.ntaname)}, ${VCRIME_WINDOW}`,
-    `${(rate/cr).toFixed(1)}× the city rate<span class="meta">${fmt(D.vcrime_n)} outdoor felony assaults, misdemeanor assaults, robberies and murders reported — ${rate.toFixed(1)} per 1,000 residents over that span, vs. ${cr.toFixed(1)} citywide. Per resident, so places with big daytime or visitor crowds run high.</span>`) + `</div>`;
+    `${(rate/cr).toFixed(1)}× the city rate<span class="meta">${fmt(D.vcrime_n)} outdoor felony assaults, misdemeanor assaults, robberies and murders reported — ${rate.toFixed(1)} per 1,000 residents over that span, vs. ${cr.toFixed(1)} citywide. Counted from NYPD complaints (${ds('qgea-i56i','historic')} and ${ds('5uac-w243','current-year')} files) as tallied for Vital City's ${ext('https://vitalcity-nyc.github.io/bivariate-lighting-crime/','lighting and crime map')}, per resident of the 2020-2024 census survey, so places with big daytime or visitor crowds run high.</span>`) + `</div>`;
 }
 async function fetchSafety(ctx){
   const el = $('body-safety'); if (!el) return;
@@ -2153,8 +2222,11 @@ function perResident(ctx, localTotal, cityTotal, radiusM){
 /* 311 citywide baseline, fetched once per session */
 let _city311 = null;
 function city311Total(since){
-  if (!_city311) _city311 = soda('erm2-nwe9',{'$select':'count(*) as n','$where':`created_date >= '${since}'`})
-    .then(r=>+r[0].n).catch(()=>{ _city311 = null; return null; });
+  if (!_city311) _city311 = Promise.all([
+      soda('erm2-nwe9',{'$select':'count(*) as n','$where':`created_date >= '${since}'`}),
+      soda('erm2-nwe9',{'$select':'count(*) as n','$where':`created_date >= '${since}' AND starts_with(complaint_type, 'Noise')`}).catch(()=>null),
+    ]).then(([t, n]) => ({total: +t[0].n, noise: n ? +n[0].n : null}))
+    .catch(()=>{ _city311 = null; return null; });
   return _city311;
 }
 
@@ -2242,15 +2314,17 @@ async function fetchCrime(ctx){
   const lastEnd = ((+base.end.slice(0,4)-1) + base.end.slice(4)).replace(/-02-29$/, '-02-28');
   // 13 whole months: the first of the end month, one year back (a mid-month start made the first bar a half month)
   const sparkStart = (+base.end.slice(0,4)-1) + '-' + base.end.slice(5,7) + '-01';
+  const qCrime = {'$select':'ofns_desc,law_cat_cd,count(*) as n','$where':wNow,'$group':'ofns_desc,law_cat_cd','$order':'n DESC','$limit':80};
+  const qCrash = {'$select':'count(*) as n, sum(number_of_persons_injured) as inj, sum(number_of_persons_killed) as killed',
+      '$where':`within_circle(location, ${lat}, ${lng}, 250) AND crash_date >= '${daysAgoISO(365)}'`};
   const [rows, lastYear, sparkOld, sparkNew, cs, crash, cityCrash, crashMax, histMax] = await Promise.all([
-    soda('5uac-w243', {'$select':'ofns_desc,law_cat_cd,count(*) as n','$where':wNow,'$group':'ofns_desc,law_cat_cd','$order':'n DESC','$limit':80}),
+    soda('5uac-w243', qCrime),
     // everything past the current complaints is optional: one slow city query shouldn't blank the section
     soda('qgea-i56i', {'$select':'count(*) as n','$where':`${wNow} AND rpt_dt between '${lastStart}T00:00:00' and '${lastEnd}T23:59:59'`}).catch(()=>null),
     soda('qgea-i56i', {'$select':'date_trunc_ym(rpt_dt) as m,count(*) as n','$where':`${wNow} AND rpt_dt >= '${sparkStart}T00:00:00'`,'$group':'m'}).catch(()=>null),
     soda('5uac-w243', {'$select':'date_trunc_ym(rpt_dt) as m,count(*) as n','$where':wNow,'$group':'m'}).catch(()=>null),
     compstatData(),
-    soda('h9gi-nx95',{'$select':'count(*) as n, sum(number_of_persons_injured) as inj, sum(number_of_persons_killed) as killed',
-      '$where':`within_circle(location, ${lat}, ${lng}, 250) AND crash_date >= '${daysAgoISO(365)}'`}).catch(()=>null),
+    soda('h9gi-nx95', qCrash).catch(()=>null),
     cityCrashTotal(),
     feedMax('h9gi-nx95','crash_date'),
     feedMax('qgea-i56i','rpt_dt'),
@@ -2317,12 +2391,12 @@ async function fetchCrime(ctx){
     const d = crash[0];
     const crashMult = cityCrash ? (+d.n)/(cityCrash*circleSqMi(250)/CITY_LAND_SQMI) : null;
     const crashLag = feedLagNote(crashMax);
-    h += `<div${areaAttr('c:250', 'Traffic crashes: within 250 meters')}><div class="row" style="margin-top:8px"><span class="k">Traffic crashes within 250 meters, last 12 months</span><span class="v bignum">${fmt(d.n)}</span></div>
+    h += `<div${areaAttr('c:250', 'Traffic crashes: within 250 meters')}><div class="row" style="margin-top:8px"><span class="k">Traffic crashes within 250 meters since ${sinceDay(365)}</span><span class="v bignum">${fmt(d.n)}</span></div>
       <div class="statpair">
         <div class="g"><b>${crashMult!=null?crashMult.toFixed(1)+'×':'—'}</b><span>the citywide average by area</span></div>
         <div class="g"><b>${fmt(d.inj)}</b><span>people injured</span></div>
         <div class="g" style="${+d.killed?'border-color:#b3382c':''}"><b style="${+d.killed?'color:#b3382c':''}">${fmt(d.killed)}</b><span>killed</span></div>
-      </div>${crashLag?`<div class="note" style="margin:2px 0 0">${esc(crashLag.trim())}</div>`:''}</div>`;
+      </div><div class="note" style="margin:2px 0 0">Police-reported crashes in the city's ${ds('h9gi-nx95','collision file')} · ${qry('h9gi-nx95', qCrash)}.${esc(crashLag)}</div></div>`;
   }
   h += `<div class="note">${perRes ? PER_RESIDENT_CAVEAT + ' ' : ''}Complaint counts also reflect foot traffic and reporting behavior, and locations of sex crimes and some other offenses are withheld. Use them as context; they do not measure how safe a place is.</div>`;
 
@@ -2340,11 +2414,11 @@ async function fetchCrime(ctx){
       if (!c) return '';
       return `<li><span>${label}</span><span class="n">${fmt(c.current_year)} <span style="font-weight:400;${pctColor(c.pct_change)}">${signedPct(c.pct_change)}</span></span></li>`;
     }).join('')+`</ul>
-    <div class="note" style="margin:4px 0 8px">Precinct-wide weekly CompStat counts with change vs. the same dates last year; percent swings on small counts mean little.</div></div>`;
+    <div class="note" style="margin:4px 0 8px">Precinct-wide weekly counts from the police department's ${ext('https://compstat.nypdonline.org/','CompStat report')} for the week ending ${esc(csDate(csp.report_period?.week_end))}, ${ext('https://github.com/joshgreenman1973/nypd-compstat-scraper','scraped weekly')}, with change vs. the same dates last year; percent swings on small counts mean little.</div></div>`;
   }
   h += `<div${areaAttr('c:500', 'Crime complaints: within 500 meters')}><div class="row"><span class="k">Complaints near this point vs. the same dates last year</span><span class="v" style="font-weight:700;${delta!=null&&delta>0?'color:#b3382c':delta!=null&&delta<0?'color:#1f7a4d':''}">${delta==null?'—':(delta>0?'+':'')+delta.toFixed(0)+'%'}<span class="meta">${prev==null ? `${fmt(total)} now · last year's figure didn't load from the city's data portal; reopen the point to retry` : `${fmt(prev)} then · ${fmt(total)} now`}</span></span></div>`;
   h += spark + `</div>`;
-  h += `<div class="note">Counted by report date; the police department posts the complaint file quarterly, so its window is the latest covered. CompStat is precinct-wide and weekly; the complaint circle is hyper-local and quarterly.</div>`;
+  h += `<div class="note">Complaints are from the police department's ${ds('5uac-w243','current-year complaint file')} (${qry('5uac-w243', qCrime)}), with last year's figure and the older months of the chart from the ${ds('qgea-i56i','historic file')}. Counted by report date; the department posts the complaint file quarterly, so its window is the latest covered. CompStat is precinct-wide and weekly; the complaint circle is hyper-local and quarterly.</div>`;
   $('crime').innerHTML = h;
 }
 /* The police department's offense labels are truncated capitals ("OFF. AGNST PUB ORD SENSBLTY &",
@@ -2406,7 +2480,7 @@ async function fetchChanging(ctx){
     if (stale(ctx)||!$('newfood')) return;
     let h = `<div class="row"><span class="k">New restaurants and food spots within 500 meters</span><span class="v bignum">${fmt(rows.length)}</span></div>`;
     if (rows.length) h += `<ul class="toplist">`+rows.slice(0,6).map(x=>`<li><span>${esc(titleWords(x.dba))}</span><span class="n">${monthYear(x.first_seen)}</span></li>`).join('')+`</ul>`;
-    h += `<div class="note">"New" means a permit whose first-ever health inspection, a pre-permit inspection, came in the last nine months — a good proxy for openings, though a new owner taking over an existing place also gets a new permit.</div>`;
+    h += `<div class="note">"New" means a permit whose first-ever health inspection, a pre-permit inspection, came on or after ${sinceDay(270)}, in the health department's ${ds('43nn-pn8j','inspection results')} — a good proxy for openings, though a new owner taking over an existing place also gets a new permit.</div>`;
     $('newfood').innerHTML = h;
   }).catch(()=>{ if(!stale(ctx)&&$('newfood')) $('newfood').innerHTML='<span class="errnote">Inspection feed unavailable right now.</span>'; });
   // construction: DOB NOW jobs in this neighborhood. Every job has one initial filing (its
@@ -2421,7 +2495,7 @@ async function fetchChanging(ctx){
     ]).then(([counts, rows]) => {
       if (stale(ctx)||!$('building')) return;
       const n = t => +(counts.find(c => c.job_type === t)?.n || 0);
-      let h = `<div class="row"><span class="k">Filed in ${esc(nta.properties.ntaname)}, last 12 months</span><span class="v"></span></div>
+      let h = `<div class="row"><span class="k">Filed in ${esc(nta.properties.ntaname)} since ${sinceDay(365)}</span><span class="v"></span></div>
         <div class="statpair">
           <div class="g"><b>${fmt(n('New Building'))}</b><span>new building${n('New Building')===1?'':'s'}</span></div>
           <div class="g"><b>${fmt(n('Full Demolition'))}</b><span>full demolition${n('Full Demolition')===1?'':'s'}</span></div>
@@ -2434,21 +2508,22 @@ async function fetchChanging(ctx){
         if (show.length >= 4) break;
       }
       if (show.length) h += `<ul class="toplist">`+show.map(x=>`<li><span>${esc(x.addr)}<span class="sub">${x.job_type==='New Building'?'new building':'demolition'} · filed ${monthYear(x.filing_date)}</span></span></li>`).join('')+`</ul>`;
-      h += `<div class="note">Department of Buildings (DOB NOW) jobs first filed in the last 12 months, each counted once; later amendments to the same job are not counted again. Counts cover the whole neighborhood, and a filing is only a plan.</div>`;
+      h += `<div class="note">Department of Buildings ${ds('w9ak-ipjd','DOB NOW job filings')} (${qry('w9ak-ipjd', {'$select':'job_type,count(*) as n','$where':where,'$group':'job_type'})}), each job counted once; later amendments to the same job are not counted again. Counts cover the whole neighborhood, and a filing is only a plan.</div>`;
       $('building').innerHTML = h;
     }).catch(()=>{ if(!stale(ctx)&&$('building')) $('building').innerHTML='<span class="errnote">Buildings feed unavailable right now.</span>'; });
   } else $('building').innerHTML = '';
   // newly licensed businesses (bbox ≈ 400 m)
   const dy = 0.0036, dx = 0.0047, LIC_LIMIT = 1000;
-  Promise.all([
-    soda('w7w3-xahh',{'$select':'business_name,dba_trade_name,business_category,license_creation_date',
+  const qLic = {'$select':'business_name,dba_trade_name,business_category,license_creation_date',
       '$where':`latitude::number between ${lat-dy} and ${lat+dy} AND longitude::number between ${lng-dx} and ${lng+dx} AND license_creation_date >= '${daysAgoISO(365)}' AND license_status='Active'`,
-      '$order':'license_creation_date DESC','$limit':LIC_LIMIT}),
+      '$order':'license_creation_date DESC','$limit':LIC_LIMIT};
+  Promise.all([
+    soda('w7w3-xahh', qLic),
     feedMax('w7w3-xahh','license_creation_date'),
   ]).then(([rows, mx]) => {
     if (stale(ctx)||!$('newbiz')) return;
     const lag = feedLagNote(mx);
-    if (!rows.length){ $('newbiz').innerHTML = row('Newly licensed businesses nearby',`None in the last year<span class="meta">covers trades the city licenses, not every storefront${esc(lag)}</span>`); return; }
+    if (!rows.length){ $('newbiz').innerHTML = row('Newly licensed businesses nearby',`None since ${sinceDay(365)}<span class="meta">${ds('w7w3-xahh','city license file')}; covers trades the city licenses, not every storefront${esc(lag)}</span>`); return; }
     // one business often holds several licenses (tobacco and e-cigarettes, say); list it once
     const key = s => String(s||'').toLowerCase().replace(/\b(inc|llc|corp|co|ltd|corporation)\b\.?/g,'').replace(/[^a-z0-9]+/g,' ').trim();
     const biz = [], byKey = {};
@@ -2457,9 +2532,9 @@ async function fetchChanging(ctx){
       if (!byKey[k]){ byKey[k] = {name:nm, cats:[], date:x.license_creation_date}; biz.push(byKey[k]); }
       if (x.business_category && !byKey[k].cats.includes(x.business_category)) byKey[k].cats.push(x.business_category);
     });
-    let h = `<div class="row"><span class="k">Newly licensed businesses within ~400 meters, last 12 months</span><span class="v bignum">${biz.length}${rows.length===LIC_LIMIT?'+':''}</span></div>
+    let h = `<div class="row"><span class="k">Newly licensed businesses within ~400 meters since ${sinceDay(365)}</span><span class="v bignum">${biz.length}${rows.length===LIC_LIMIT?'+':''}</span></div>
       <ul class="toplist">`+biz.slice(0,6).map(x=>`<li><span>${esc(titleWords(x.name))}<span class="sub">${esc(x.cats.join(' · '))}</span></span><span class="n">${monthYear(x.date)}</span></li>`).join('')+`</ul>
-      <div class="note">Department of Consumer and Worker Protection licenses — covers licensed trades only, not every new storefront.${esc(lag)}</div>`;
+      <div class="note">Department of Consumer and Worker Protection ${ds('w7w3-xahh','licenses')} still active (${qry('w7w3-xahh', qLic)}) — covers licensed trades only, not every new storefront.${esc(lag)}</div>`;
     $('newbiz').innerHTML = h;
   }).catch(()=>{ if(!stale(ctx)&&$('newbiz')) $('newbiz').innerHTML='<span class="errnote">License feed unavailable right now.</span>'; });
   // film shoots by ZIP
@@ -2472,15 +2547,15 @@ async function fetchChanging(ctx){
     ]).then(([rows, mx]) => {
       if (stale(ctx)||!$('film')) return;
       const lag = feedLagNote(mx);
-      if (!rows.length){ $('film').innerHTML = row('Film and TV shoots in this ZIP', lag ? `None in the city's file<span class="meta">${esc(lag.trim())}</span>` : 'None permitted in the last six months'); return; }
-      let h = `<div class="row"><span class="k">Film and TV shoots permitted in ZIP ${esc(zip)}, last six months</span><span class="v bignum">${fmt(rows.length)}</span></div>
+      if (!rows.length){ $('film').innerHTML = row('Film and TV shoots in this ZIP', `${lag ? `None in the city's file` : `None with shoot dates since ${sinceDay(180)}`}<span class="meta">${ds('tg4x-b46p','film permit file')}${esc(lag)}</span>`); return; }
+      let h = `<div class="row"><span class="k">Film and TV shoots permitted in ZIP ${esc(zip)}, shoot dates since ${sinceDay(180)}</span><span class="v bignum">${fmt(rows.length)}</span></div>
         <ul class="toplist">`+rows.slice(0,5).map(x=>{
           const street = (x.parkingheld||'').split(',')[0].toLowerCase().replace(/\s+/g,' ').trim();
           const cat = unshout(x.category || 'Production');
           const sub = x.subcategoryname && x.subcategoryname !== 'Not Applicable' && x.subcategoryname.toLowerCase() !== cat.toLowerCase() ? ' · ' + x.subcategoryname : '';
           return `<li><span>${esc(cat + sub)}<span class="sub">${esc(niceAddress(titleWords(street)))}</span></span><span class="n">${monthYear(x.startdatetime)}</span></li>`;
         }).join('')+`</ul>
-        <div class="note">Mayor's Office of Media and Entertainment permits; the city updates this dataset irregularly.${esc(lag)}</div>`;
+        <div class="note">Mayor's Office of Media and Entertainment ${ds('tg4x-b46p','permits')}; the city updates this dataset irregularly.${esc(lag)}</div>`;
       $('film').innerHTML = h;
     }).catch(()=>{ if(!stale(ctx)&&$('film')) $('film').innerHTML='<span class="errnote">Film permit feed unavailable right now.</span>'; });
   } else $('film').innerHTML = '';
@@ -2530,7 +2605,7 @@ async function fetchLore(ctx){
     ['https://www.oldnyc.org/', 'Old photos by location (OldNYC)'],
     [`https://digitalcollections.nypl.org/search/index?keywords=${encodeURIComponent((ctx.nta?ctx.nta.properties.ntaname.split('-')[0]:'New York City'))}`, 'NYPL digital collections'],
   ]);
-  h += `<div class="note">Only properties the Landmarks Preservation Commission has designated as individual landmarks appear here — famous sites without that designation (the Old Stone House, a 1930s reconstruction, for example) will not. Landmark links open the designation report. Wikipedia results are whatever articles are geotagged closest to this point.</div>`;
+  h += `<div class="note">Only properties the Landmarks Preservation Commission has designated as ${ds('buis-pvji','individual landmarks')} appear here — famous sites without that designation (the Old Stone House, a 1930s reconstruction, for example) will not. Landmark links open the designation report. Wikipedia results are whatever articles are geotagged closest to this point.</div>`;
   el.innerHTML = h;
   try{
     const r = await fetch(`https://en.wikipedia.org/w/api.php?action=query&list=geosearch&gscoord=${lat}|${lng}&gsradius=800&gslimit=5&format=json&origin=*`);
@@ -2641,9 +2716,9 @@ function demographicsBlock(nta, boro, lat, lng){
     const tr = layerFeat('tracts');
     const tc = tr && DATA.tract_context[tr.properties.geoid];
     if (!tc || !tc.inc) return '';
-    return `<div class="row hl" data-layer="tracts" style="margin-top:8px"${areaAttr('layer:tracts', 'This census tract')}><span class="k">This census tract specifically</span><span class="v">${money(tc.inc)}${tc.moe?` ±${money(tc.moe)}`:''}<span class="meta">median income, tract of ~${fmt(tc.pop)} people${tc.rs?` · ${fmt(tc.rs)} rent-stabilized units`:''}. Tract survey numbers are noisy — the margin shows why the neighborhood figures above are the reliable read.</span></span></div>`;
+    return `<div class="row hl" data-layer="tracts" style="margin-top:8px"${areaAttr('layer:tracts', 'This census tract')}><span class="k">This census tract specifically</span><span class="v">${money(tc.inc)}${tc.moe?` ±${money(tc.moe)}`:''}<span class="meta">${ext(`https://data.census.gov/table/ACSDT5Y2024.B19013?g=1400000US${tr.properties.geoid}`, 'median household income, 2020-2024')}, tract of ~${fmt(tc.pop)} people${tc.rs?` · ${fmt(tc.rs)} rent-stabilized units`:''}. Tract survey numbers are noisy — the margin shows why the neighborhood figures above are the reliable read.</span></span></div>`;
   }, '');
-  h += `<div class="note">American Community Survey 2020-2024 five year estimates, aggregated from census tracts to neighborhood tabulation area ${esc(code)} (medians re-interpolated from pooled bracket distributions, not averaged); rent-stabilized counts are administrative, via JustFix from tax filings. Survey numbers carry real margins of error; treat differences of a few points as noise.</div>`;
+  h += `<div class="note">${ext('https://www.census.gov/programs-surveys/acs','American Community Survey')} 2020-2024 five year estimates, aggregated from census tracts to neighborhood tabulation area ${esc(code)} with City Planning's tract equivalency (medians re-interpolated from pooled bracket distributions, not averaged); citywide and borough values are the bureau's ${ext('https://data.census.gov/profile/New_York_city,_New_York?g=160XX00US3651000','published figures')}. Rent-stabilized counts are administrative, via ${ext('https://github.com/JustFixNYC','JustFix')} from tax filings, mid-2025. <a href="methodology.html#demographics">How the figures are built</a>. Survey numbers carry real margins of error; treat differences of a few points as noise.</div>`;
   h += later(['rankings'], () => ranksBlock(nta));
   h += later(['puma','languages'], languagesBlock, '');
   h += `</section>`;
